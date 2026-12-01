@@ -217,3 +217,16 @@ test_that("the Rpath tab reports imported fleets, or that there is no fishing", 
   expect_match(unfished$status, "No fleet data", fixed = TRUE)
   expect_match(unfished$selector, "No fishing fleets", fixed = TRUE)
 })
+
+test_that("BioAcc is EwE's absolute BiomAcc, not BiomAccRate", {
+  skip_if_not_installed("Rpath")
+  x <- schema_import()
+  x$group_data$BiomAcc <- c(0, 0, 0, -0.05)       # Fish: -0.05 t/km2/yr
+  x$group_data$BiomAccRate <- c(0, 0, 0, -0.1)    # = BiomAcc / Biomass (0.5)
+  m <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(x)))$model
+  expect_equal(m$BioAcc[m$Group == "Fish"], -0.05)
+
+  x$group_data$BiomAcc <- NULL                     # rate only: rate x biomass
+  m <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(x)))$model
+  expect_equal(m$BioAcc[m$Group == "Fish"], -0.05)
+})
