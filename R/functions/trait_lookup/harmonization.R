@@ -885,7 +885,8 @@ harmonize_temperature_tolerance <- function(temperature_text) {
 #' does for MB/EP/PR, so "arctic" cannot fire inside "subarctic"
 #' (harmonization-v5). The code is the key's prefix ("ST4_poly" -> "ST4"),
 #' so the list order sets precedence only; an unnamed entry falls back to
-#' `prefix` + position. An invalid user pattern is skipped, not fatal.
+#' `prefix` + position. An invalid user pattern warns and is skipped, as in
+#' classify_by_patterns().
 #'
 #' @param patterns Named list of regex strings
 #' @param text Lower-cased text
@@ -896,7 +897,11 @@ match_bounded_patterns <- function(patterns, text, prefix) {
   for (i in seq_along(patterns)) {
     hit <- tryCatch(
       suppressWarnings(grepl(paste0("(?<![a-z])(?:", patterns[[i]], ")"), text, perl = TRUE)),
-      error = function(e) FALSE
+      error = function(e) {
+        warning(sprintf("[harmonization] invalid %s pattern %s: %s",
+                        prefix, keys[i], conditionMessage(e)), call. = FALSE)
+        FALSE
+      }
     )
     if (isTRUE(hit)) {
       return(if (nzchar(keys[i])) sub("_.*$", "", keys[i]) else paste0(prefix, i))
