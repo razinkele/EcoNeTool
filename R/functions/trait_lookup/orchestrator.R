@@ -299,6 +299,44 @@ route_trait_databases <- function(phylum, class, is_marine, worms_ok, order = NU
   flags
 }
 
+# Databases the Trait Research "Databases" checkboxes can select (F73), mapped
+# to the routing flag each one gates. WoRMS taxonomy is always
+# used; the "worms" key gates only the WoRMS attribute lookup. Route flags not
+# listed here (bvol, polytraits, obis, ...) stay routing-only.
+TRAIT_RESEARCH_DATABASE_FLAGS <- c(
+  worms = "worms_attrs", fishbase = "fishbase", sealifebase = "sealifebase",
+  biotic = "biotic", freshwater = "freshwater", maredat = "maredat",
+  ptdb = "ptdb", algaebase = "algaebase"
+)
+TRAIT_RESEARCH_DATABASES <- names(TRAIT_RESEARCH_DATABASE_FLAGS)
+
+#' Is a database selection narrower than the full wired set?
+#'
+#' NULL means "no selection made" (every caller outside the Trait Research
+#' tab) and is not a subset. `character(0)` (nothing ticked) is a subset.
+#'
+#' @param databases Character vector of selected keys, or NULL.
+#' @return Logical scalar.
+#' @keywords internal
+is_database_subset <- function(databases) {
+  !is.null(databases) && !all(TRAIT_RESEARCH_DATABASES %in% databases)
+}
+
+#' Turn off the route flags of databases that are not selected
+#'
+#' @param flags Named list of routing flags (route_trait_databases).
+#' @param databases Character vector of selected keys, or NULL (no change).
+#' @return `flags` with each unselected mapped flag set to FALSE.
+#' @keywords internal
+apply_database_selection <- function(flags, databases) {
+  if (is.null(databases)) return(flags)
+  for (key in TRAIT_RESEARCH_DATABASES) {
+    flag <- TRAIT_RESEARCH_DATABASE_FLAGS[[key]]
+    if (!key %in% databases) flags[[flag]] <- FALSE
+  }
+  flags
+}
+
 #' Automated trait lookup using hierarchical database workflow
 #'
 #' @param species_name Scientific name
@@ -306,13 +344,22 @@ route_trait_databases <- function(phylum, class, is_marine, worms_ok, order = NU
 #' @param maredat_file Path to MAREDAT CSV (optional)
 #' @param ptdb_file Path to PTDB CSV (optional)
 #' @param cache_dir Directory for caching results (optional)
+#' @param databases Keys from TRAIT_RESEARCH_DATABASES to query, or NULL for
+#'   all (F73). A narrower selection skips the offline DB (it aggregates every
+#'   source) and the trait cache (a subset result must never be served to, or
+#'   stored for, a full lookup). Without a cache, phylogenetic imputation is
+#'   skipped too.
 #' @return Data frame with harmonized trait codes
 #' @export
 lookup_species_traits <- function(species_name,
                                   biotic_file = NULL,
                                   maredat_file = NULL,
                                   ptdb_file = NULL,
-                                  cache_dir = NULL) {
+                                  cache_dir = NULL,
+                                  databases = NULL) {
+
+  db_subset <- is_database_subset(databases)
+  if (db_subset) cache_dir <- NULL
 
   # Check cache first. read_cache_field validates envelope shape + freshness, so
   # a classify_species_api {data,...} file colliding on the same name is treated
@@ -502,7 +549,12 @@ lookup_species_traits <- function(species_name,
   # The offline codes were harmonised at build time with the default
   # settings. A session with its own thresholds or patterns must not be
   # served them, so it skips the offline DB and harmonises live.
-  offline <- if (identical(harm_config_hash(), harm_default_config_hash())) {
+  # The offline DB also aggregates every source, so a narrowed database
+  # selection skips it too (F73).
+  offline <- if (db_subset) {
+    message("  Skipped: only some databases are selected")
+    NULL
+  } else if (identical(harm_config_hash(), harm_default_config_hash())) {
     lookup_offline_traits(species_name)
   } else {
     message("  Skipped: this session's harmonization settings differ from the offline DB's defaults")
@@ -596,6 +648,7 @@ lookup_species_traits <- function(species_name,
     worms_ok = worms_ok,
     order = raw_traits$worms$order
   )
+  route_flags <- apply_database_selection(route_flags, databases)
   query_fishbase <- route_flags$fishbase
   query_sealifebase <- route_flags$sealifebase
   query_biotic <- route_flags$biotic
@@ -1499,10 +1552,18 @@ lookup_species_traits <- function(species_name,
   # single combined warning here so callers get one observable signal per
   # species rather than two separate ones for the same root cause.
   if (length(missing_after_ml) > 0 && (is.null(raw_traits$worms) || is.null(cache_dir))) {
-    skip_reason <- if (is.null(raw_traits$worms)) "no_taxonomy" else "no_cache_dir"
+    skip_reason <- if (is.null(raw_traits$worms)) {
+      "no_taxonomy"
+    } else if (db_subset) {
+      "database_subset"  # the user narrowed the selection; not an error
+    } else {
+      "no_cache_dir"
+    }
     if (is.null(result$imputation_skipped)) {
       result$imputation_skipped <- skip_reason
-      if (skip_reason == "no_cache_dir") {
+      if (skip_reason == "database_subset") {
+        message("  Phylogenetic imputation skipped: only some databases are selected")
+      } else if (skip_reason == "no_cache_dir") {
         warning(sprintf(
           "Trait lookup for '%s': skipping phylogenetic imputation - cache_dir not provided. Missing traits: %s",
           species_name, paste(missing_after_ml, collapse = ", ")
