@@ -874,15 +874,40 @@ harmonize_temperature_tolerance <- function(temperature_text) {
   if (is.null(temperature_text) || is.na(temperature_text) || temperature_text == "") {
     return(NA_character_)
   }
-  text <- tolower(temperature_text)
   patterns <- (get_harm_config() %||% list())$temperature_patterns
   if (is.null(patterns)) return(NA_character_)
+  match_bounded_patterns(patterns, tolower(temperature_text), "TT")
+}
+
+#' First pattern (list order) matching `text` with a leading word boundary
+#'
+#' Wraps each pattern as (?<![a-z])(?:<pattern>), as classify_by_patterns()
+#' does for MB/EP/PR, so "arctic" cannot fire inside "subarctic"
+#' (harmonization-v5). The code is the key's prefix ("ST4_poly" -> "ST4"),
+#' so the list order sets precedence only; an unnamed entry falls back to
+#' `prefix` + position. An invalid user pattern warns and is skipped, as in
+#' classify_by_patterns().
+#'
+#' @param patterns Named list of regex strings
+#' @param text Lower-cased text
+#' @param prefix Code prefix for unnamed entries ("TT", "ST")
+#' @return Character code or NA_character_
+match_bounded_patterns <- function(patterns, text, prefix) {
+  keys <- names(patterns) %||% rep("", length(patterns))
   for (i in seq_along(patterns)) {
-    if (grepl(patterns[[i]], text)) {
-      return(paste0("TT", i))
+    hit <- tryCatch(
+      suppressWarnings(grepl(paste0("(?<![a-z])(?:", patterns[[i]], ")"), text, perl = TRUE)),
+      error = function(e) {
+        warning(sprintf("[harmonization] invalid %s pattern %s: %s",
+                        prefix, keys[i], conditionMessage(e)), call. = FALSE)
+        FALSE
+      }
+    )
+    if (isTRUE(hit)) {
+      return(if (nzchar(keys[i])) sub("_.*$", "", keys[i]) else paste0(prefix, i))
     }
   }
-  return(NA_character_)
+  NA_character_
 }
 
 #' Band a numeric coral thermal-tolerance maximum into a TT code
@@ -915,13 +940,7 @@ harmonize_salinity_tolerance <- function(salinity_text) {
   if (is.null(salinity_text) || is.na(salinity_text) || salinity_text == "") {
     return(NA_character_)
   }
-  text <- tolower(salinity_text)
   patterns <- (get_harm_config() %||% list())$salinity_patterns
   if (is.null(patterns)) return(NA_character_)
-  for (i in seq_along(patterns)) {
-    if (grepl(patterns[[i]], text)) {
-      return(paste0("ST", i))
-    }
-  }
-  return(NA_character_)
+  match_bounded_patterns(patterns, tolower(salinity_text), "ST")
 }
