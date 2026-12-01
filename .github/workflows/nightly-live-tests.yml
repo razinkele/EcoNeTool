@@ -24,6 +24,11 @@ on:
     # step below), so 04:00 looks like an ICES maintenance window.
     - cron: '30 6 * * *'
   workflow_dispatch:
+    inputs:
+      only_rpath:
+        description: 'Run only the Rpath job (skip the live-API suite)'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}
@@ -32,6 +37,7 @@ concurrency:
 jobs:
   live-tests:
     name: tests/testthat (RUN_LIVE_TESTS=true)
+    if: ${{ !inputs.only_rpath }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -250,9 +256,13 @@ jobs:
             any::janitor
             any::xml2
 
+      # The public source archive needs no token (remotes::install_github fell
+      # back to a bundled PAT that GitHub rejected with HTTP 401).
       - name: Install Rpath at the pinned SHA
         run: |
-          Rscript -e 'remotes::install_github("NOAA-EDAB/Rpath@55fe84d6dc5fe50b9b45d9e931c07b23d0437fe5", upgrade = "never", dependencies = FALSE)'
+          curl -sSfL -o /tmp/rpath.tar.gz \
+            https://github.com/NOAA-EDAB/Rpath/archive/55fe84d6dc5fe50b9b45d9e931c07b23d0437fe5.tar.gz
+          R CMD INSTALL /tmp/rpath.tar.gz
           Rscript -e 'cat("Rpath", as.character(packageVersion("Rpath")), "\n")'
 
       - name: Run the Rpath test files
