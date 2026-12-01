@@ -122,7 +122,7 @@ Reads Ecopath with Ecosim database (.ewemdb or .eweacccc).
 ```r
 list(
   species = data.frame(
-    group_name = "Cod", 
+    group_name = "Cod",
     group_code = "COD",
     biomass = 5.2,
     pb_ratio = 0.35,  # Production/Biomass
@@ -633,11 +633,11 @@ list(
   species_only_a = c("D", "E"),        # Only in A
   species_only_b = c("F"),              # Only in B
   jaccard_similarity = 0.67,            # 0-1, higher = more similar
-  
+
   links_shared = data.frame(from=..., to=...),    # Common links
   links_only_a = data.frame(...),
   links_only_b = data.frame(...),
-  
+
   metrics = list(
     connectance_a = 0.15,
     connectance_b = 0.12,
@@ -771,16 +771,16 @@ moduleName_server <- function(id, parent_network) {
     processed_data <- reactive({
       # Transform parent_network based on inputs
     })
-    
+
     # Outputs
     output$plot <- renderPlot({
       plot(processed_data())
     })
-    
+
     output$table <- renderTable({
       # Return data.frame
     })
-    
+
     # Return reactive for parent to use
     list(data = processed_data)
   })
