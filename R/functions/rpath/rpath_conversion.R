@@ -458,8 +458,14 @@ convert_ecopath_to_rpath <- function(ecopath_data, model_name = "EcoNeTool Model
     ee[living_groups$Type == 2] <- NA  # EwE stores an EE for detritus; Rpath rejects it
     data.table::set(model, j = "EE", value = pad(ee))
   }
-  if ("BiomAccRate" %in% names(living_groups)) {
-    data.table::set(model, j = "BioAcc", value = pad(clean_ecopath_missing(living_groups$BiomAccRate)))
+  # Rpath's BioAcc is absolute (t/km2/yr), i.e. EwE's BiomAcc. EwE's
+  # BiomAccRate is BiomAcc / Biomass; feeding the rate in as an absolute value
+  # gave e.g. EE = -77 for a 0.006 t/km2 seabird with rate -0.1.
+  if ("BiomAcc" %in% names(living_groups)) {
+    data.table::set(model, j = "BioAcc", value = pad(clean_ecopath_missing(living_groups$BiomAcc)))
+  } else if ("BiomAccRate" %in% names(living_groups)) {
+    ba <- clean_ecopath_missing(living_groups$BiomAccRate) * ewe_group_biomass(living_groups)
+    data.table::set(model, j = "BioAcc", value = pad(ba))
   }
   if ("Unassim" %in% names(living_groups)) {
     data.table::set(model, j = "Unassim", value = pad(clean_ecopath_missing(living_groups$Unassim)))
