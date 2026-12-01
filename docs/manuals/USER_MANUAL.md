@@ -505,4 +505,3 @@ Mixed Trophic Impact (MTI) quantifies indirect effects:
 1. Click "Download Metrics"
 2. Format: CSV (for R/Excel), JSON (for web), RData
 3. Includes raw metrics + metadata
-

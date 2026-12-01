@@ -602,6 +602,7 @@ trait_research_server <- function(input, output, session, shared_data) {
 
     # Transfer to shared data for Food Web Construction module
     shared_data$trait_data <- transfer$data[, c("species", "MS", "FS", "MB", "EP", "PR")]
+    shared_data$transfer_id <- (isolate(shared_data$transfer_id) %||% 0L) + 1L
 
     skipped_note <- if (transfer$n_skipped > 0) {
       sprintf("<br>%d skipped (failed lookup)", transfer$n_skipped)
