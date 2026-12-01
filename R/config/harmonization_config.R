@@ -380,11 +380,16 @@ HARMONIZATION_CONFIG <- list(
   ),
 
   # TEMPERATURE TOLERANCE PATTERNS
+  # Matched with a LEADING word boundary, (?<![a-z])(?:<pattern>), as
+  # classify_by_patterns() does for MB/EP/PR (harmonization-v5), so "arctic"
+  # no longer fires inside "subarctic". Words that used to match only as a
+  # substring (antarctic, circumpolar, circumboreal, pantropical) are listed
+  # explicitly. The code is the key's prefix, never the list position.
   temperature_patterns = list(
-    TT1_cold_steno = "arctic|polar|cold.stenothermal|psychrophil",
-    TT2_cold_eury = "boreal|cold.temperate|cold.eurythermal|subarctic",
+    TT1_cold_steno = "arctic|antarctic|polar|circumpolar|cold.stenothermal|psychrophil",
+    TT2_cold_eury = "boreal|circumboreal|cold.temperate|cold.eurythermal|subarctic|subantarctic",
     TT3_warm_eury = "warm.temperate|eurythermal|cosmopolitan|temperate",
-    TT4_warm_steno = "tropical|warm.stenothermal|thermophil|subtropical"
+    TT4_warm_steno = "tropical|pantropical|warm.stenothermal|thermophil|subtropical"
   ),
 
   temperature_labels = list(
@@ -399,11 +404,14 @@ HARMONIZATION_CONFIG <- list(
   ),
 
   # SALINITY TOLERANCE PATTERNS
+  # Tried in LIST order with a leading word boundary (harmonization-v5).
+  # ST4 comes before ST3 so "marine-brackish" is polyhaline, not caught by
+  # ST3's bare "brackish". The code is the key's prefix, so the order is free.
   salinity_patterns = list(
     ST1_fresh = "freshwater|limnetic",
     ST2_oligo = "oligohaline|brackish.low",
-    ST3_meso = "mesohaline|brackish",
     ST4_poly = "polyhaline|marine.brackish",
+    ST3_meso = "mesohaline|brackish",
     ST5_eu = "euhaline|marine|full.saline"
   ),
 

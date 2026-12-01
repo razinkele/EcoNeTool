@@ -88,6 +88,30 @@ test_that("harmonize_salinity_tolerance handles edge cases", {
   expect_equal(harmonize_salinity_tolerance("polyhaline"), "ST4")
 })
 
+test_that("TT patterns get a leading word boundary (harmonization-v5)", {
+  # "arctic" must not fire inside "subarctic"; words that only matched as
+  # substrings before are now listed explicitly.
+  expect_equal(harmonize_temperature_tolerance("subarctic"), "TT2")
+  expect_equal(harmonize_temperature_tolerance("subantarctic"), "TT2")
+  expect_equal(harmonize_temperature_tolerance("circumboreal"), "TT2")
+  expect_equal(harmonize_temperature_tolerance("arctic"), "TT1")
+  expect_equal(harmonize_temperature_tolerance("Antarctic"), "TT1")
+  expect_equal(harmonize_temperature_tolerance("circumpolar"), "TT1")
+  expect_equal(harmonize_temperature_tolerance("pantropical"), "TT4")
+  expect_equal(harmonize_temperature_tolerance("boreo-arctic"), "TT1")
+})
+
+test_that("ST4 is tried before ST3 and codes come from the key names", {
+  expect_equal(harmonize_salinity_tolerance("marine-brackish"), "ST4")
+  expect_equal(harmonize_salinity_tolerance("brackish"), "ST3")
+  expect_equal(harmonize_salinity_tolerance("mesohaline"), "ST3")
+  expect_equal(harmonize_salinity_tolerance("brackish-marine"), "ST3")
+  expect_equal(harmonize_salinity_tolerance("marine"), "ST5")
+  # ST4 precedes ST3 in the list, so a positional code would mislabel both
+  pats <- HARMONIZATION_CONFIG$salinity_patterns
+  expect_true(which(names(pats) == "ST4_poly") < which(names(pats) == "ST3_meso"))
+})
+
 test_that("coral_thermal_to_tt bands numeric thermal tolerance into TT codes", {
   # Banding mirrors the orchestrator's CoralTraits logic: >30 / >25 are strict.
   expect_equal(coral_thermal_to_tt(31),   "TT4")
