@@ -67,3 +67,36 @@ test_that("data present at module start is adopted instead of the example", {
     expect_equal(n_loaded(output$foodweb_data_quick_stats), 3)
   })
 })
+
+test_that("a repeated transfer of unchanged data still replaces table edits", {
+  shared <- reactiveValues(trait_data = NULL, transfer_id = 0L)
+  testServer(fw_module, args = list(shared_data = shared), {
+    shared$trait_data <- research_df
+    shared$transfer_id <- 1L
+    session$flushReact()
+    # User edits the Food Web Construction table: drop to 2 species via an
+    # unrelated load path (example data), standing in for local edits.
+    session$setInputs(foodweb_input_method = "example",
+                      foodweb_example_dataset = "simple", foodweb_load_data = 1)
+    expect_equal(n_loaded(output$foodweb_data_quick_stats), 5)
+
+    # Same data frame again - identical value, so only the counter changes.
+    shared$trait_data <- research_df
+    shared$transfer_id <- 2L
+    session$flushReact()
+    expect_equal(n_loaded(output$foodweb_data_quick_stats), 3)
+  })
+})
+
+test_that("a transfer clears a network built from the previous data", {
+  shared <- reactiveValues(trait_data = NULL, transfer_id = 0L)
+  testServer(fw_module, args = list(shared_data = shared), {
+    session$setInputs(foodweb_threshold = 0.05, foodweb_construct_network = 1)
+    expect_false(is.null(output$foodweb_network_stats))
+
+    shared$trait_data <- research_df
+    shared$transfer_id <- 1L
+    session$flushReact()
+    expect_error(output$foodweb_network_stats)  # req(network) fails silently
+  })
+})

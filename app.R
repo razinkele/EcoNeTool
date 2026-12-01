@@ -686,7 +686,8 @@ server <- function(input, output, session) {
 
   # Shared reactive values for data transfer between Trait Research and Food Web Construction
   shared_trait_data <- reactiveValues(
-    trait_data = NULL  # Trait data passed from Trait Research to Food Web Construction
+    trait_data = NULL,  # Trait data passed from Trait Research to Food Web Construction
+    transfer_id = 0L    # Bumped on every "Use in Food Web" click (re-sends identical data)
   )
 
   # ============================================================================

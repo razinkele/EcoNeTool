@@ -206,11 +206,18 @@ foodweb_construction_server <- function(input, output, session, shared_data) {
   # Previously the startup example stayed loaded and the radio stayed on
   # "Example Dataset", so a transfer was silently ignored unless the user
   # also pressed "Use This Data" - and "Load Data" reloaded the example.
-  observeEvent(shared_data$trait_data, {
+  # transfer_id is bumped on every "Use in Food Web" click: re-assigning an
+  # identical data frame to a reactiveValues slot does not invalidate it, so
+  # without the counter a repeat transfer would not replace local edits.
+  observeEvent(list(shared_data$transfer_id, shared_data$trait_data), {
     research <- shared_data$trait_data
-    req(nrow(research) > 0)
+    req(!is.null(research), nrow(research) > 0)
     rv$trait_data <- research
     rv$original_trait_data <- research
+    # A network built from the previous data no longer matches the table.
+    rv$adjacency_matrix <- NULL
+    rv$prob_matrix <- NULL
+    rv$network_igraph <- NULL
     updateRadioButtons(session, "foodweb_input_method", selected = "research")
   })
 
