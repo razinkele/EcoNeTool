@@ -1,0 +1,187 @@
+# =============================================================================
+# E2: Ecosim, sensitivity and fishing call signatures (F43, F45, F46)
+# =============================================================================
+# Every dynamic call used the wrong Rpath signature: rsim.scenario(model,
+# model, years = 50) needs the params second and a year vector; rsim.run
+# hard-coded RK4 and no years; sensitivity was called with arguments it did
+# not accept; the fishing scenario scaled every fleet and reported success on
+# a swallowed error. Imported Ecosim scenarios printed "configured" without
+# applying anything. Fixture: Rpath's bundled REco model.
+
+source_app_dependencies()
+skip_if_not_installed("Rpath")
+skip_if_not_installed("data.table")
+skip_if_not_installed("ggplot2")
+suppressPackageStartupMessages(library(data.table))
+
+local({
+  root <- get_app_root()
+  source(file.path(root, "R/functions/rpath/rpath_conversion.R"), local = FALSE)
+  source(file.path(root, "R/functions/rpath/rpath_simulation.R"), local = FALSE)
+})
+
+reco_params <- function() data.table::copy(Rpath::REco.params)
+reco_model <- function() suppressMessages(Rpath::rpath(reco_params()))
+
+test_that("setup_ecosim_scenario + run_ecosim_simulation run with the real signatures", {
+  s <- setup_ecosim_scenario(reco_model(), reco_params(), years = 5)
+  expect_s3_class(s, "Rsim.scenario")
+  expect_equal(nrow(s$fishing$ForcedFRate), 5)
+  r <- run_ecosim_simulation(s, "AB")
+  expect_equal(nrow(r$annual_Biomass), 5)
+  expect_error(run_ecosim_simulation(s, "Euler"))
+})
+
+test_that("ecosim_long reshapes annual output without the Outside column", {
+  r <- run_ecosim_simulation(setup_ecosim_scenario(reco_model(), reco_params(), years = 3), "AB")
+  b <- ecosim_long(r, "biomass")
+  expect_identical(names(b), c("year", "group", "value"))
+  expect_false("Outside" %in% b$group)
+  expect_setequal(unique(b$year), 1:3)
+  expect_true(nrow(ecosim_long(r, "catch")) > 0)
+  for (type in c("biomass", "catch", "relative")) {
+    expect_s3_class(plot_ecosim_results(r, type = type), "ggplot")
+  }
+  expect_s3_class(plot_ecosim_results(r, groups = c("Seals", "Whales"), show_legend = FALSE), "ggplot")
+})
+
+test_that("relative biomass against a baseline is 1 for an identical run", {
+  r <- run_ecosim_simulation(setup_ecosim_scenario(reco_model(), reco_params(), years = 3), "AB")
+  p <- plot_ecosim_results(r, type = "relative", baseline = r)
+  expect_true(all(abs(p$data$value - 1) < 1e-9))
+})
+
+test_that("an imported scenario applies vulnerabilities and FtimeAdjust and lists what it cannot", {
+  m <- reco_model()
+  prm <- reco_params()
+  groups <- data.frame(GroupID = 1:3, GroupName = c("Seals", "Foragefish1", "Zooplankton"),
+                       stringsAsFactors = FALSE)
+  ecosim_data <- list(
+    scenarios = data.frame(ScenarioID = 1, ScenarioName = "S1", StepSize = 100, SystemRecovery = 1),
+    scenario_groups = data.frame(ScenarioID = 1, EcopathGroupID = 1:3, GroupID = c(46, 47, 48),
+                                 FtimeAdjust = c(0.3, -9999, NA)),
+    scenario_forcing = data.frame(ScenarioID = c(1, 1), PredID = c(46, 46), PreyID = c(47, 99),
+                                  vulnerability = c(5, 3)),
+    scenario_fleets = data.frame(ScenarioID = 1, EcopathFleetID = 1, MaxEffort = 4, QuotaType = 0)
+  )
+  out <- setup_ecosim_scenario_with_data(m, prm, ecosim_data, scenario_id = 1, years = 3,
+                                         group_data = groups)
+  expect_s3_class(out$scenario, "Rsim.scenario")
+
+  base <- setup_ecosim_scenario(m, prm, years = 3)
+  sp <- out$scenario$params
+  link <- which(sp$spname[sp$PreyFrom + 1] == "Foragefish1" & sp$spname[sp$PreyTo + 1] == "Seals")
+  expect_length(link, 1)
+  expect_false(isTRUE(all.equal(sp$VV[link], base$params$VV[link])))
+  expect_equal(unname(sp$FtimeAdj[sp$spname == "Seals"]), 0.3)
+
+  expect_true(any(grepl("vulnerability", out$applied)))
+  expect_true(any(grepl("FtimeAdj", out$applied)))
+  expect_true("MaxEffort: no Rpath equivalent" %in% out$not_applied)
+  expect_true(any(grepl("99", out$not_applied)))  # unmappable link is reported, not dropped
+  expect_false(any(grepl("configured", deparse(setup_ecosim_scenario_with_data), fixed = TRUE)))
+})
+
+test_that("sensitivity re-balances one parameter over a grid centred on the baseline", {
+  prm <- reco_params()
+  g <- prm$model[Type == 0 & !is.na(QB), Group][1]
+  s <- run_sensitivity_analysis(prm, g, "QB", 20, 5)
+  base <- prm$model[Group == g, QB]
+  expect_length(s$param_values, 5)
+  expect_equal(s$baseline_value, base)
+  expect_equal(s$param_values[3], base)
+  expect_equal(range(s$param_values), base * c(0.8, 1.2))
+  expect_length(s$total_biomass, 5)
+  expect_type(s$balanced, "logical")
+  expect_equal(run_sensitivity_analysis(prm, g, "B", 10, 3)$parameter, "Biomass")
+
+  na_group <- prm$model[Type < 2 & is.na(Biomass), Group][1]
+  skip_if(is.na(na_group), "REco has no group with an estimated Biomass")
+  expect_error(run_sensitivity_analysis(prm, na_group, "Biomass", 20, 5), "estimated by Ecopath")
+})
+
+test_that("a fishing scenario changes only the chosen fleet's effort", {
+  fs <- evaluate_fishing_scenario(reco_model(), reco_params(), "Trawlers", 0, 3)
+  effort <- fs$scenario$fishing$ForcedEffort
+  expect_true(all(effort[, "Trawlers"] == 0))
+  expect_true(all(effort[, "Midwater"] == 1))
+  expect_false(isTRUE(all.equal(fs$baseline$annual_Catch, fs$scenario$annual_Catch)))
+  expect_identical(fs$fleet, "Trawlers")
+  expect_error(evaluate_fishing_scenario(reco_model(), reco_params(), "NoSuchFleet", 0, 3), "fleet")
+})
+
+test_that("the simulation functions no longer swallow errors into NULL", {
+  for (fn in c("run_sensitivity_analysis", "evaluate_fishing_scenario")) {
+    code <- deparse(get(fn))
+    expect_false(any(grepl("return(NULL)", code, fixed = TRUE)), info = fn)
+  }
+})
+
+# --- Through the Rpath server module -----------------------------------------
+
+load_rpath_server <- function() {
+  suppressPackageStartupMessages(library(shiny))
+  root <- get_app_root()
+  for (f in c("rpath_balancing.R", "rpath_workflows.R", "survey_validation.R")) {
+    source(file.path(root, "R/functions/rpath", f), local = FALSE)
+  }
+  source(file.path(root, "R/functions/ecopath/ecopath_group_biomass.R"), local = FALSE)
+  source(file.path(root, "R/modules/rpath_server.R"), local = FALSE)
+}
+
+test_that("server: Run Simulation succeeds for RK4 and AB and redraws the plot", {
+  load_rpath_server()
+  with_balanced_rpath_session({
+    expect_false(is.null(rpath_values$balanced_params))
+    for (m in c("RK4", "AB")) {
+      session$setInputs(sim_years = 3, sim_method = m, btn_run_ecosim = which(c("RK4", "AB") == m))
+      expect_false(is.null(rpath_values$ecosim), label = m)
+      expect_identical(rpath_values$ecosim_meta$method, m)
+      expect_equal(nrow(rpath_values$ecosim$annual_Biomass), 3)
+    }
+    session$setInputs(selected_groups = c("Zoo", "Fish"), plot_type = "relative", show_legend = FALSE,
+                      btn_update_plot = 1)
+    expect_no_error(output$ecosim_biomass_plot)
+    expect_match(as.character(output$ecosim_status$html), "3 years, AB integration", fixed = TRUE)
+  })
+})
+
+test_that("server: sensitivity uses the balanced params; estimated parameters error", {
+  load_rpath_server()
+  with_balanced_rpath_session({
+    session$setInputs(sens_group = "Fish", sens_parameter = "QB", sensitivity_range = 20,
+                      sensitivity_steps = 5, btn_run_sensitivity = 1)
+    s <- rpath_values$sensitivity
+    expect_length(s$param_values, 5)
+    expect_equal(s$baseline_value, 4)
+    expect_no_error(output$sensitivity_plot)
+
+    # Fish EE is estimated (NA), and EE is not offered; Phyto QB is NA.
+    rpath_values$sensitivity <- NULL
+    suppressWarnings(session$setInputs(sens_group = "Phyto", sens_parameter = "QB", btn_run_sensitivity = 2))
+    expect_null(rpath_values$sensitivity)  # error toast, no false success
+  })
+})
+
+test_that("server: a fishing scenario changes only the chosen fleet and plots relative biomass", {
+  load_rpath_server()
+  with_balanced_rpath_session({
+    session$setInputs(selected_fleet = "Fleet", effort_multiplier = 0, scenario_years = 3,
+                      btn_run_scenario = 1)
+    fs <- rpath_values$fishing_scenario
+    expect_identical(fs$fleet, "Fleet")
+    expect_true(all(fs$scenario$fishing$ForcedEffort[, "Fleet"] == 0))
+    expect_no_error(output$scenario_plot)
+    expect_match(as.character(output$scenario_status$html), "Fleet Fleet at 0", fixed = TRUE)
+  })
+})
+
+test_that("server: an edit after a balance keeps dynamic runs off the edited params", {
+  load_rpath_server()
+  with_balanced_rpath_session({
+    session$setInputs(group_params_table_cell_edit = list(row = 3, col = 2, value = "0.6"))
+    expect_null(rpath_values$balanced_params)
+    session$setInputs(sim_years = 3, sim_method = "AB", btn_run_ecosim = 1)
+    expect_null(rpath_values$ecosim)  # must re-balance first
+  })
+})

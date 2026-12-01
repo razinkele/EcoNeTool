@@ -77,7 +77,7 @@ run_complete_rpath_workflow <- function(ecopath_db_file,
     message("\nSTEP 5: Run Ecosim dynamic simulation")
     message("--------------------------------------------------------------------------------")
 
-    scenario <- setup_ecosim_scenario(rpath_model, years = years)
+    scenario <- setup_ecosim_scenario(rpath_model, rpath_params, years = years)
     sim_results <- run_ecosim_simulation(scenario)
     results$ecosim <- sim_results
   }
@@ -131,17 +131,17 @@ run_complete_rpath_workflow <- function(ecopath_db_file,
 # Run simulation with custom parameters
 #
 # # Setup scenario (50 years)
-# scenario <- setup_ecosim_scenario(model, years = 50)
+# scenario <- setup_ecosim_scenario(model, rpath_params, years = 50)
 #
-# # Run simulation
-# sim <- run_ecosim_simulation(scenario)
+# # Run simulation ("RK4" or "AB")
+# sim <- run_ecosim_simulation(scenario, method = "RK4")
 #
-# # Plot results
+# # Plot results ("biomass", "catch" or "relative")
 # plot_ecosim_results(sim, type = "biomass")
 #
-# # Extract specific group biomass
+# # Extract specific group biomass: data.frame(year, group, value)
 # cod_biomass <- extract_ecosim_biomass(sim, group_name = "Cod")
-# plot(cod_biomass$time, cod_biomass$Cod, type = "l",
+# plot(cod_biomass$year, cod_biomass$value, type = "l",
 #      xlab = "Year", ylab = "Biomass (tons/km²)",
 #      main = "Cod Biomass Over Time")
 
@@ -171,23 +171,15 @@ run_complete_rpath_workflow <- function(ecopath_db_file,
 # # Evaluate 50% reduction in fishing effort
 # fishing_sim <- evaluate_fishing_scenario(
 #   rpath_model = model,
+#   rpath_params = rpath_params,
 #   fleet_name = "Trawl",
-#   effort_multiplier = 0.5,  # 50% of current effort
+#   effort_multiplier = 0.5,  # 50% of current effort, this fleet only
 #   years = 50
 # )
 #
-# # Compare baseline vs. scenario
-# baseline_biomass <- extract_ecosim_biomass(fishing_sim$baseline)
-# scenario_biomass <- extract_ecosim_biomass(fishing_sim$scenario)
-#
-# # Plot comparison for specific species
-# plot(baseline_biomass$time, baseline_biomass$Cod, type = "l", col = "black",
-#      ylim = range(c(baseline_biomass$Cod, scenario_biomass$Cod)),
-#      xlab = "Year", ylab = "Cod Biomass (tons/km²)",
-#      main = "Impact of Fishing Reduction on Cod")
-# lines(scenario_biomass$time, scenario_biomass$Cod, col = "blue")
-# legend("topright", legend = c("Baseline", "50% Reduction"),
-#        col = c("black", "blue"), lty = 1)
+# # Scenario biomass relative to the baseline run
+# plot_ecosim_results(fishing_sim$scenario, type = "relative",
+#                     baseline = fishing_sim$baseline, groups = "Cod")
 
 # Example 6: Sensitivity analysis
 # ---------------------------------
@@ -195,22 +187,18 @@ run_complete_rpath_workflow <- function(ecopath_db_file,
 #
 # # Test sensitivity to Q/B ratio
 # sensitivity <- run_sensitivity_analysis(
-#   rpath_model = model,
-#   parameter = "QB",  # Q/B ratio
-#   variation = 0.1,   # ±10%
-#   n_sims = 100
+#   rpath_params,
+#   group = "Cod",
+#   parameter = "QB",  # an entered (not estimated) parameter
+#   range_pct = 10,    # ±10%
+#   steps = 11
 # )
 #
-# # Extract results
-# biomass_values <- sapply(sensitivity, function(x) x$biomass)
-# throughput_values <- sapply(sensitivity, function(x) x$throughput)
-#
-# # Plot distribution
-# par(mfrow = c(1, 2))
-# hist(biomass_values, main = "Total Biomass Sensitivity",
-#      xlab = "Total Biomass (tons/km²)", col = "lightblue")
-# hist(throughput_values, main = "System Throughput Sensitivity",
-#      xlab = "Throughput (tons/km²/year)", col = "lightgreen")
+# # Total living biomass against the parameter value (balanced steps only)
+# ok <- sensitivity$balanced
+# plot(sensitivity$param_values[ok], sensitivity$total_biomass[ok], type = "b",
+#      xlab = "Cod Q/B", ylab = "Total living biomass (tons/km²)")
+# abline(v = sensitivity$baseline_value, lty = 2)
 
 # Example 7: Using imported ECOSIM scenarios
 # --------------------------------------------
@@ -227,16 +215,19 @@ run_complete_rpath_workflow <- function(ecopath_db_file,
 # print(ecopath_data$ecosim_scenarios$scenarios)
 #
 # # Setup scenario 1
-# scenario <- setup_ecosim_scenario_with_data(
+# setup <- setup_ecosim_scenario_with_data(
 #   rpath_model = rpath_model,
+#   rpath_params = rpath_params,
 #   ecosim_data = ecopath_data$ecosim_scenarios,
 #   scenario_id = 1,
 #   years = 50,
-#   method = "RK4"
+#   group_data = ecopath_data$group_data
 # )
+# setup$applied      # what was applied (vulnerabilities, FtimeAdj)
+# setup$not_applied  # fields with no Rpath equivalent
 #
 # # Run simulation
-# sim_results <- run_ecosim_simulation(scenario)
+# sim_results <- run_ecosim_simulation(setup$scenario, method = "RK4")
 
 # ==============================================================================
 # WORKFLOW TEMPLATES
@@ -280,8 +271,9 @@ run_complete_rpath_workflow <- function(ecopath_db_file,
 #     message("Running scenario: ", scenario_name, " (effort = ", effort_mult, ")")
 #
 #     # Setup and run
-#     scenario <- setup_ecosim_scenario(model, years = years)
-#     scenario$fishing$ForcedEffort <- scenario$fishing$ForcedEffort * effort_mult
+#     scenario <- setup_ecosim_scenario(model, rpath_params, years = years)
+#     scenario <- Rpath::adjust.fishing(scenario, "ForcedEffort", group = "Trawl",
+#                                       sim.year = seq_len(years), value = effort_mult)
 #     sim <- run_ecosim_simulation(scenario)
 #
 #     results[[scenario_name]] <- sim

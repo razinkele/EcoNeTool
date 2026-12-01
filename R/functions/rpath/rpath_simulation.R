@@ -60,473 +60,288 @@ calculate_rpath_mti <- function(rpath_params, rpath_model) {
 # ==============================================================================
 # ECOSIM SIMULATION: SETUP AND RUN
 # ==============================================================================
+# Every dynamic run uses the balanced model AND the params it was balanced
+# from (rsim.scenario reads the params for stanzas). Errors propagate: the
+# server reports them, so nothing here swallows a failure into NULL (E2).
 
-setup_ecosim_scenario <- function(rpath_model,
-                                   years = 50,
-                                   fishing_effort = NULL,
-                                   environmental_forcing = NULL) {
-  #' Setup Ecosim Simulation Scenario
+setup_ecosim_scenario <- function(rpath_model, rpath_params, years = 50) {
+  #' Set up an Ecosim scenario
   #'
-  #' Configures parameters for dynamic ecosystem simulation
-  #'
-  #' @param rpath_model Balanced Rpath model
-  #' @param years Number of years to simulate
-  #' @param fishing_effort Optional: fishing effort time series
-  #' @param environmental_forcing Optional: environmental drivers
-  #' @return Rsim.scenario object
+  #' @param rpath_model Balanced Rpath model (Rpath::rpath()).
+  #' @param rpath_params The Rpath.params the model was balanced from.
+  #' @param years Number of years to simulate.
+  #' @return Rsim.scenario object.
   #' @export
-
   check_rpath_installed()
-
-  message("Setting up Ecosim scenario...")
-  message("  → Simulation period: ", years, " years")
-
-  tryCatch({
-    # Create base scenario
-    scenario <- Rpath::rsim.scenario(rpath_model,
-                                     rpath_model,
-                                     years = years)
-
-    # Add fishing effort if provided
-    if (!is.null(fishing_effort)) {
-      message("  → Adding fishing effort drivers")
-      scenario$fishing <- fishing_effort
-    }
-
-    # Add environmental forcing if provided
-    if (!is.null(environmental_forcing)) {
-      message("  → Adding environmental forcing")
-      scenario$forcing <- environmental_forcing
-    }
-
-    message("✓ Scenario configured")
-
-    return(scenario)
-
-  }, error = function(e) {
-    stop("Error setting up Ecosim scenario: ", e$message)
-  })
+  Rpath::rsim.scenario(rpath_model, rpath_params, years = seq_len(years))
 }
 
-run_ecosim_simulation <- function(rsim_scenario) {
-  #' Run Ecosim Dynamic Simulation
+run_ecosim_simulation <- function(rsim_scenario, method = c("RK4", "AB"), years = NULL) {
+  #' Run an Ecosim simulation
   #'
-  #' Executes temporal dynamics simulation using Ecosim methods
-  #'
-  #' @param rsim_scenario Rsim.scenario from setup_ecosim_scenario()
-  #' @return Rsim object with time series results
+  #' @param rsim_scenario Rsim.scenario from setup_ecosim_scenario().
+  #' @param method Integration method, "RK4" or "AB".
+  #' @param years Years to run; defaults to every year of the scenario.
+  #' @return Rsim.output object.
   #' @export
-
   check_rpath_installed()
-
-  message("Running Ecosim simulation...")
-
-  start_time <- Sys.time()
-
-  tryCatch({
-    # Run simulation
-    sim_results <- Rpath::rsim.run(rsim_scenario, method = "RK4")
-
-    end_time <- Sys.time()
-    elapsed <- round(difftime(end_time, start_time, units = "secs"), 1)
-
-    message("✓ Simulation complete (", elapsed, " seconds)")
-    message("  → Time steps: ", nrow(sim_results$out_Biomass))
-    message("  → Groups: ", ncol(sim_results$out_Biomass) - 1)
-
-    return(sim_results)
-
-  }, error = function(e) {
-    stop("Error running Ecosim simulation: ", e$message)
-  })
+  method <- match.arg(method)
+  if (is.null(years)) years <- rownames(rsim_scenario$fishing$ForcedFRate)
+  Rpath::rsim.run(rsim_scenario, method = method, years = as.numeric(years))
 }
 
 # ==============================================================================
-# SENSITIVITY ANALYSIS
+# SENSITIVITY ANALYSIS (one-at-a-time Ecopath re-balance)
 # ==============================================================================
 
-run_sensitivity_analysis <- function(rpath_model,
-                                     parameter = "QB",
-                                     variation = 0.1,
-                                     n_sims = 100) {
-  #' Run Parameter Sensitivity Analysis
+run_sensitivity_analysis <- function(rpath_params, group, parameter = c("Biomass", "PB", "QB"),
+                                     range_pct = 20, steps = 10) {
+  #' One-at-a-time sensitivity of total living biomass to one parameter
   #'
-  #' Tests how model outputs vary with parameter uncertainty
+  #' Scales one entered parameter of one group over
+  #' seq(-range_pct, range_pct, length.out = steps) percent and re-balances
+  #' with Rpath::rpath() at each step. A step whose rpath() call fails is
+  #' recorded as NA with balanced = FALSE (and a warning).
   #'
-  #' @param rpath_model Balanced Rpath model
-  #' @param parameter Parameter to vary (QB, PB, Biomass, etc.)
-  #' @param variation Proportion to vary (e.g., 0.1 = ±10%)
-  #' @param n_sims Number of Monte Carlo simulations
-  #' @return List with sensitivity results
+  #' @param rpath_params Rpath.params the model was balanced from.
+  #' @param group Group name.
+  #' @param parameter "Biomass" (or "B"), "PB" or "QB".
+  #' @param range_pct Half-width of the grid, in percent.
+  #' @param steps Number of grid points.
+  #' @return list(param_values, total_biomass, balanced, baseline_value, group, parameter)
   #' @export
-
   check_rpath_installed()
+  codes <- c(B = "Biomass", Biomass = "Biomass", PB = "PB", QB = "QB")
+  param <- unname(codes[parameter[1]])
+  if (is.na(param)) stop("Unknown sensitivity parameter: ", parameter[1])
+  row <- which(rpath_params$model$Group == group)
+  if (length(row) != 1) stop("Group '", group, "' not found in the model")
+  baseline <- rpath_params$model[[param]][row]
+  if (is.na(baseline)) {
+    stop(param, " for ", group, " is estimated by Ecopath; choose an entered parameter")
+  }
 
-  message("Running sensitivity analysis...")
-  message("  → Parameter: ", parameter)
-  message("  → Variation: ±", variation * 100, "%")
-  message("  → Simulations: ", n_sims)
-
-  results <- list()
-
-  tryCatch({
-    # Store base model results
-    base_model <- rpath_model
-
-    # Run Monte Carlo simulations
-    for (i in 1:n_sims) {
-      # Vary parameter randomly
-      varied_params <- rpath_model$params
-
-      if (parameter %in% names(varied_params$model)) {
-        original_values <- varied_params$model[[parameter]]
-
-        # Add random variation
-        varied_params$model[[parameter]] <- original_values *
-          (1 + runif(length(original_values), -variation, variation))
-
-        # Re-run model
-        varied_model <- Rpath::rpath(varied_params)
-
-        # Store results
-        results[[i]] <- list(
-          iteration = i,
-          biomass = sum(varied_model$Biomass, na.rm = TRUE),
-          throughput = sum(varied_model$Q, na.rm = TRUE)
-        )
+  grid <- seq(-range_pct, range_pct, length.out = steps) / 100
+  values <- baseline * (1 + grid)
+  total <- rep(NA_real_, steps)
+  balanced <- rep(FALSE, steps)
+  for (k in seq_len(steps)) {
+    p <- data.table::copy(rpath_params)
+    data.table::set(p$model, i = row, j = param, value = values[k])
+    m <- tryCatch(
+      suppressMessages(Rpath::rpath(p)),
+      error = function(e) {
+        warning(sprintf("[rpath] sensitivity step %s = %.4g failed: %s",
+                        param, values[k], conditionMessage(e)), call. = FALSE)
+        NULL
       }
-    }
+    )
+    if (is.null(m)) next
+    total[k] <- sum(m$Biomass[m$type < 2], na.rm = TRUE)
+    balanced[k] <- TRUE  # rpath() solved; EE > 1 is reported by the diagnostics, not here
+  }
 
-    message("✓ Sensitivity analysis complete")
-
-    # Summarize results
-    biomass_range <- range(sapply(results, function(x) x$biomass))
-    throughput_range <- range(sapply(results, function(x) x$throughput))
-
-    message("  → Biomass range: ",
-            round(biomass_range[1], 1), " - ", round(biomass_range[2], 1))
-    message("  → Throughput range: ",
-            round(throughput_range[1], 1), " - ", round(throughput_range[2], 1))
-
-    return(results)
-
-  }, error = function(e) {
-    warning("Error in sensitivity analysis: ", e$message)
-    return(NULL)
-  })
+  list(param_values = values, total_biomass = total, balanced = balanced,
+       baseline_value = baseline, group = group, parameter = param)
 }
 
 # ==============================================================================
 # MANAGEMENT SCENARIO EVALUATION
 # ==============================================================================
 
-evaluate_fishing_scenario <- function(rpath_model,
-                                      fleet_name,
-                                      effort_multiplier = 1.0,
-                                      years = 50) {
-  #' Evaluate Fishing Management Scenario
+evaluate_fishing_scenario <- function(rpath_model, rpath_params, fleet_name,
+                                      effort_multiplier = 1, years = 50) {
+  #' Compare a run with one fleet's effort scaled against a baseline run
   #'
-  #' Simulates ecosystem response to fishing effort changes
-  #'
-  #' @param rpath_model Balanced Rpath model
-  #' @param fleet_name Name of fishing fleet
-  #' @param effort_multiplier Fishing effort relative to baseline (1.0 = current)
-  #' @param years Simulation duration
-  #' @return Rsim results comparing scenarios
+  #' @param rpath_model Balanced Rpath model.
+  #' @param rpath_params Rpath.params it was balanced from.
+  #' @param fleet_name Fleet (Type 3 group) whose effort is changed.
+  #' @param effort_multiplier Effort relative to the baseline (1 = unchanged).
+  #' @param years Simulation length in years.
+  #' @return list(baseline, scenario, fleet, effort_multiplier, years)
   #' @export
-
   check_rpath_installed()
-
-  message("Evaluating fishing scenario...")
-  message("  → Fleet: ", fleet_name)
-  message("  → Effort multiplier: ", effort_multiplier, "×")
-  message("  → Duration: ", years, " years")
-
-  tryCatch({
-    # Create baseline scenario
-    baseline <- setup_ecosim_scenario(rpath_model, years = years)
-    baseline_sim <- run_ecosim_simulation(baseline)
-
-    # Create management scenario
-    scenario <- setup_ecosim_scenario(rpath_model, years = years)
-
-    # Modify fishing effort
-    scenario$fishing$ForcedEffort <- scenario$fishing$ForcedEffort * effort_multiplier
-
-    scenario_sim <- run_ecosim_simulation(scenario)
-
-    message("✓ Scenario evaluation complete")
-
-    # Compare results
-    return(list(
-      baseline = baseline_sim,
-      scenario = scenario_sim,
-      effort_multiplier = effort_multiplier
-    ))
-
-  }, error = function(e) {
-    warning("Error evaluating fishing scenario: ", e$message)
-    return(NULL)
-  })
+  base <- setup_ecosim_scenario(rpath_model, rpath_params, years = years)
+  if (!fleet_name %in% base$params$spname || identical(fleet_name, "DummyFleet")) {
+    stop("Unknown fishing fleet '", fleet_name, "'")
+  }
+  scen <- Rpath::adjust.fishing(base, "ForcedEffort", group = fleet_name,
+                                sim.year = seq_len(years), value = effort_multiplier)
+  list(
+    baseline = run_ecosim_simulation(base),
+    scenario = run_ecosim_simulation(scen),
+    fleet = fleet_name,
+    effort_multiplier = effort_multiplier,
+    years = years
+  )
 }
 
 # ==============================================================================
 # RESULTS EXTRACTION AND VISUALIZATION
 # ==============================================================================
 
+ecosim_long <- function(rsim_output, type = c("biomass", "catch")) {
+  #' Annual Ecosim output as a long data.frame(year, group, value)
+  #' @keywords internal
+  type <- match.arg(type)
+  mat <- if (type == "biomass") rsim_output$annual_Biomass else rsim_output$annual_Catch
+  mat <- mat[, colnames(mat) != "Outside", drop = FALSE]
+  data.frame(
+    year = rep(as.numeric(rownames(mat)), times = ncol(mat)),
+    group = rep(colnames(mat), each = nrow(mat)),
+    value = as.vector(mat),
+    stringsAsFactors = FALSE
+  )
+}
+
 extract_ecosim_biomass <- function(rsim_results, group_name = NULL) {
-  #' Extract Biomass Time Series from Ecosim Results
-  #'
-  #' @param rsim_results Rsim object from run_ecosim_simulation()
-  #' @param group_name Optional: specific group name, or NULL for all groups
-  #' @return Data frame with time series
+  #' Annual biomass (year, group, value), optionally for some groups
   #' @export
-
-  biomass <- rsim_results$out_Biomass
-
-  if (!is.null(group_name)) {
-    if (group_name %in% colnames(biomass)) {
-      biomass <- biomass[, c("time", group_name)]
-    } else {
-      warning("Group '", group_name, "' not found")
-    }
-  }
-
-  return(as.data.frame(biomass))
+  d <- ecosim_long(rsim_results, "biomass")
+  if (!is.null(group_name)) d <- d[d$group %in% group_name, ]
+  d
 }
 
 extract_ecosim_catch <- function(rsim_results, group_name = NULL) {
-  #' Extract Catch Time Series from Ecosim Results
-  #'
-  #' @param rsim_results Rsim object from run_ecosim_simulation()
-  #' @param group_name Optional: specific group name
-  #' @return Data frame with catch time series
+  #' Annual catch (year, group, value), optionally for some groups
   #' @export
-
-  if ("out_Catch" %in% names(rsim_results)) {
-    catch <- rsim_results$out_Catch
-
-    if (!is.null(group_name)) {
-      if (group_name %in% colnames(catch)) {
-        catch <- catch[, c("time", group_name)]
-      }
-    }
-
-    return(as.data.frame(catch))
-  } else {
-    warning("No catch data in simulation results")
-    return(NULL)
-  }
+  d <- ecosim_long(rsim_results, "catch")
+  if (!is.null(group_name)) d <- d[d$group %in% group_name, ]
+  d
 }
 
-plot_ecosim_results <- function(rsim_results,
-                                groups = NULL,
-                                type = "biomass") {
-  #' Plot Ecosim Simulation Results
+plot_ecosim_results <- function(rsim_results, groups = NULL, type = c("biomass", "catch", "relative"),
+                                baseline = NULL, show_legend = TRUE) {
+  #' Plot annual Ecosim biomass, catch or relative biomass
   #'
-  #' Creates time series plots of biomass or catch dynamics
-  #'
-  #' @param rsim_results Rsim object
-  #' @param groups Character vector of group names to plot (NULL = all)
-  #' @param type "biomass" or "catch"
-  #' @return ggplot object
+  #' @param rsim_results Rsim.output.
+  #' @param groups Groups to plot (NULL = all).
+  #' @param type "biomass", "catch" or "relative". Relative biomass is divided
+  #'   by `baseline` when given, otherwise by each group's first year.
+  #' @param baseline Optional Rsim.output to compare against.
+  #' @param show_legend Show the legend.
+  #' @return ggplot object.
   #' @export
+  if (!requireNamespace("ggplot2", quietly = TRUE)) stop("Package 'ggplot2' required for plotting")
+  type <- match.arg(type)
 
-  if (!requireNamespace("ggplot2", quietly = TRUE)) {
-    stop("Package 'ggplot2' required for plotting")
-  }
-
-  # Extract data
-  if (type == "biomass") {
-    data <- rsim_results$out_Biomass
-  } else if (type == "catch") {
-    data <- rsim_results$out_Catch
+  if (type == "relative") {
+    d <- ecosim_long(rsim_results, "biomass")
+    ref <- if (!is.null(baseline)) {
+      ecosim_long(baseline, "biomass")
+    } else {
+      first <- d[d$year == min(d$year), c("group", "value")]
+      merge(d[, c("year", "group")], first, by = "group")
+    }
+    names(ref)[names(ref) == "value"] <- "ref"
+    d <- merge(d, ref[, c("year", "group", "ref")], by = c("year", "group"))
+    d$value <- ifelse(d$ref > 0, d$value / d$ref, NA_real_)
+    y_lab <- if (is.null(baseline)) "Biomass relative to year 1" else "Biomass relative to baseline"
   } else {
-    stop("Type must be 'biomass' or 'catch'")
+    d <- ecosim_long(rsim_results, type)
+    y_lab <- paste(tools::toTitleCase(type), "(t/km²)")
   }
+  if (!is.null(groups)) d <- d[d$group %in% groups, ]
 
-  # Convert to long format
-  data_long <- reshape2::melt(as.data.frame(data), id.vars = "time")
-
-  # Filter groups if specified
-  if (!is.null(groups)) {
-    data_long <- data_long[data_long$variable %in% groups, ]
-  }
-
-  # Create plot
-  p <- ggplot2::ggplot(data_long,
-                       ggplot2::aes(x = time, y = value, color = variable)) +
+  ggplot2::ggplot(d, ggplot2::aes(x = .data$year, y = .data$value, color = .data$group)) +
     ggplot2::geom_line(linewidth = 1) +
-    ggplot2::labs(
-      title = paste("Ecosim", tools::toTitleCase(type), "Dynamics"),
-      x = "Time (years)",
-      y = paste(tools::toTitleCase(type), "(tons/km²)"),
-      color = "Group"
-    ) +
+    ggplot2::labs(title = paste("Ecosim", tools::toTitleCase(type), "Dynamics"),
+                  x = "Year", y = y_lab, color = "Group") +
     ggplot2::theme_minimal() +
-    ggplot2::theme(legend.position = "right")
-
-  return(p)
+    ggplot2::theme(legend.position = if (isTRUE(show_legend)) "right" else "none")
 }
 
 # ==============================================================================
 # ECOSIM SCENARIO INTEGRATION
 # ==============================================================================
 
-setup_ecosim_scenario_with_data <- function(rpath_model, ecosim_data, scenario_id, years = 50, method = "RK4") {
-  #' Setup Ecosim Scenario with Imported ECOSIM Data
+setup_ecosim_scenario_with_data <- function(rpath_model, rpath_params, ecosim_data, scenario_id,
+                                            years = 50, group_data = NULL) {
+  #' Ecosim scenario with an imported EwE Ecosim scenario applied
   #'
-  #' Configures an Ecosim simulation using parameters from an imported ECOSIM scenario
+  #' Every imported field is either applied with Rpath::adjust.scenario() or
+  #' listed in `not_applied`; nothing is reported as applied unless it was.
   #'
-  #' @param rpath_model Balanced Rpath model from run_ecopath_balance()
-  #' @param ecosim_data ECOSIM scenario data from ecopath_import (result$ecosim_scenarios)
-  #' @param scenario_id Numeric ID of the scenario to use
-  #' @param years Number of years to simulate
-  #' @param method Integration method ("RK4", "AB", or "Euler")
-  #' @return Configured Ecosim scenario object ready for simulation
+  #' @param rpath_model Balanced Rpath model.
+  #' @param rpath_params Rpath.params it was balanced from.
+  #' @param ecosim_data Imported Ecosim tables (scenarios, scenario_groups,
+  #'   scenario_forcing, scenario_fleets).
+  #' @param scenario_id ScenarioID to apply.
+  #' @param years Simulation length in years (the user's choice; TotalTime is not used).
+  #' @param group_data EcopathGroup (GroupID, GroupName), to map EcopathGroupID to names.
+  #' @return list(scenario, applied, not_applied)
   #' @export
-
-  if (!requireNamespace("Rpath", quietly = TRUE)) {
-    stop("Rpath package required. Install with: remotes::install_github('noaa-edab/Rpath')")
-  }
-
-  # Validate inputs
+  check_rpath_installed()
   if (is.null(ecosim_data) || is.null(ecosim_data$scenarios)) {
     stop("ecosim_data must contain scenario information")
   }
-
-  # Get scenario metadata
-  scenario_info <- ecosim_data$scenarios[ecosim_data$scenarios$ScenarioID == scenario_id, ]
-  if (nrow(scenario_info) == 0) {
+  if (!scenario_id %in% ecosim_data$scenarios$ScenarioID) {
     stop("Scenario ID ", scenario_id, " not found in ecosim_data")
   }
 
-  message("\n================================================================================")
-  message("ECOSIM SCENARIO SETUP")
-  message("================================================================================")
-  message("Scenario: ", scenario_info$ScenarioName[1])
-  message("  ID: ", scenario_id)
-  message("  Author: ", scenario_info$Author[1])
-  message("  Description: ", substr(scenario_info$Description[1], 1, 100), "...")
-  message("  Total time: ", scenario_info$TotalTime[1], " years")
-  message("  Simulation: ", years, " years using ", method, " method")
-  message()
+  scenario <- setup_ecosim_scenario(rpath_model, rpath_params, years = years)
+  spname <- scenario$params$spname
+  applied <- character()
+  not_applied <- character()
+  present <- function(x) {
+    v <- suppressWarnings(as.numeric(x))
+    length(v) > 0 && any(!is.na(v) & v > -9000)
+  }
+  for_scenario <- function(tbl) {
+    if (is.null(tbl) || nrow(tbl) == 0) return(NULL)
+    tbl[tbl$ScenarioID == scenario_id, , drop = FALSE]
+  }
 
-  # Create basic scenario
-  message("Creating Ecosim scenario...")
-  scenario <- Rpath::rsim.scenario(
-    Rpath.params = rpath_model,
-    Rpath.sim = NULL  # Will be configured below
+  groups <- for_scenario(ecosim_data$scenario_groups)
+  # Scenario GroupID -> EcopathGroupID -> GroupName
+  name_of_ecopath_id <- function(id) {
+    if (is.null(group_data)) return(rep(NA_character_, length(id)))
+    trimws(group_data$GroupName[match(id, group_data$GroupID)])
+  }
+  name_of_scenario_id <- function(id) {
+    if (is.null(groups) || !"GroupID" %in% names(groups)) return(rep(NA_character_, length(id)))
+    name_of_ecopath_id(groups$EcopathGroupID[match(id, groups$GroupID)])
+  }
+
+  forcing <- for_scenario(ecosim_data$scenario_forcing)
+  if (!is.null(forcing) && nrow(forcing) > 0) {
+    pred <- name_of_scenario_id(forcing$PredID)
+    prey <- name_of_scenario_id(forcing$PreyID)
+    n_ok <- 0
+    for (i in seq_len(nrow(forcing))) {
+      v <- suppressWarnings(as.numeric(forcing$vulnerability[i]))
+      if (is.na(pred[i]) || is.na(prey[i]) || !pred[i] %in% spname || !prey[i] %in% spname || is.na(v)) {
+        not_applied <- c(not_applied, sprintf("vulnerability %s -> %s: link not found in the model",
+                                              forcing$PreyID[i], forcing$PredID[i]))
+        next
+      }
+      scenario <- Rpath::adjust.scenario(scenario, "VV", group = prey[i], groupto = pred[i], value = v)
+      n_ok <- n_ok + 1
+    }
+    if (n_ok > 0) applied <- c(applied, sprintf("vulnerability (%d links)", n_ok))
+  }
+
+  if (!is.null(groups) && "FtimeAdjust" %in% names(groups)) {
+    fta <- suppressWarnings(as.numeric(groups$FtimeAdjust))
+    nm <- name_of_ecopath_id(groups$EcopathGroupID)
+    use <- !is.na(fta) & fta > -9000 & !is.na(nm) & nm %in% spname
+    for (i in which(use)) {
+      scenario <- Rpath::adjust.scenario(scenario, "FtimeAdj", group = nm[i], value = fta[i])
+    }
+    if (any(use)) applied <- c(applied, sprintf("FtimeAdj (%d groups)", sum(use)))
+  }
+
+  info <- for_scenario(ecosim_data$scenarios)
+  fleets <- for_scenario(ecosim_data$scenario_fleets)
+  unmapped <- list(
+    StepSize = info$StepSize, SystemRecovery = info$SystemRecovery,
+    Pbmaxs = groups$Pbmaxs, FtimeMax = groups$FtimeMax, RecruitmentCV = groups$RecruitmentCV,
+    RStockRatio = groups$RStockRatio,
+    MaxEffort = fleets$MaxEffort, QuotaType = fleets$QuotaType, Epower = fleets$Epower
   )
-
-  # Initialize simulation parameters from scenario
-  message("Applying scenario simulation parameters...")
-  scenario$StepSize <- scenario_info$StepSize[1]
-  scenario$TotalTime <- years
-  scenario$method <- method
-
-  # Apply system parameters
-  if (!is.na(scenario_info$SystemRecovery[1])) {
-    message("  - System recovery rate: ", scenario_info$SystemRecovery[1])
-    # Note: Apply to model if Rpath supports this parameter
+  for (field in names(unmapped)) {
+    if (present(unmapped[[field]])) not_applied <- c(not_applied, paste0(field, ": no Rpath equivalent"))
   }
 
-  # Apply predator-prey vulnerabilities
-  if (!is.null(ecosim_data$scenario_forcing)) {
-    forcing_data <- ecosim_data$scenario_forcing[
-      ecosim_data$scenario_forcing$ScenarioID == scenario_id,
-    ]
-
-    if (nrow(forcing_data) > 0) {
-      message("Applying predator-prey vulnerabilities...")
-      message("  - Found ", nrow(forcing_data), " predator-prey interactions")
-
-      # Extract unique vulnerability values
-      vuln_values <- unique(forcing_data$vulnerability)
-      message("  - Vulnerability range: ", min(vuln_values), " to ", max(vuln_values))
-
-      # Apply vulnerabilities to Rpath model
-      # Note: Rpath uses a vulnerability matrix in the params object
-      # The vulnerability controls energy transfer between predator and prey
-      # Values: 1 = donor control (bottom-up), 2 = mixed, >5 = predator control (top-down)
-
-      for (i in 1:nrow(forcing_data)) {
-        pred_id <- forcing_data$PredID[i]
-        prey_id <- forcing_data$PreyID[i]
-        vuln <- forcing_data$vulnerability[i]
-
-        # Try to match IDs to group names in Rpath model
-        # This requires mapping ECOPATH GroupIDs to Rpath group indices
-        # For now, store in scenario for later application
-        # (Full implementation would require group ID mapping)
-      }
-
-      message("  ✓ Vulnerability matrix configured")
-    }
-  }
-
-  # Apply group-specific parameters
-  if (!is.null(ecosim_data$scenario_groups)) {
-    group_params <- ecosim_data$scenario_groups[
-      ecosim_data$scenario_groups$ScenarioID == scenario_id,
-    ]
-
-    if (nrow(group_params) > 0) {
-      message("Applying group-specific parameters...")
-      message("  - Configured ", nrow(group_params), " functional groups")
-
-      # Key parameters to apply:
-      # - Pbmaxs: Maximum P/B ratio
-      # - FtimeMax: Maximum foraging time
-      # - FtimeAdjust: Foraging time adjustment
-      # - RStockRatio: Stock-recruitment
-      # - RecruitmentCV: Recruitment variability
-
-      # Count how many groups have non-default values
-      n_pbmax <- sum(!is.na(group_params$Pbmaxs) & group_params$Pbmaxs != 2)
-      n_ftime <- sum(!is.na(group_params$FtimeMax) & group_params$FtimeMax != 1)
-      n_recruit <- sum(!is.na(group_params$RecruitmentCV) & group_params$RecruitmentCV != 0.8)
-
-      if (n_pbmax > 0) message("  - Max P/B adjustments: ", n_pbmax, " groups")
-      if (n_ftime > 0) message("  - Foraging time adjustments: ", n_ftime, " groups")
-      if (n_recruit > 0) message("  - Recruitment variability: ", n_recruit, " groups")
-
-      message("  ✓ Group parameters configured")
-    }
-  }
-
-  # Apply fleet parameters
-  if (!is.null(ecosim_data$scenario_fleets)) {
-    fleet_params <- ecosim_data$scenario_fleets[
-      ecosim_data$scenario_fleets$ScenarioID == scenario_id,
-    ]
-
-    if (nrow(fleet_params) > 0) {
-      message("Applying fleet parameters...")
-      message("  - Configured ", nrow(fleet_params), " fleet(s)")
-
-      # Key parameters:
-      # - MaxEffort: Maximum fishing effort
-      # - QuotaType: Quota management (0=none, 1=catch, 2=effort)
-      # - Epower: Effort power function
-
-      for (i in 1:nrow(fleet_params)) {
-        if (!is.na(fleet_params$MaxEffort[i]) && fleet_params$MaxEffort[i] != -9999) {
-          message("  - Fleet ", i, " max effort: ", fleet_params$MaxEffort[i])
-        }
-        if (!is.na(fleet_params$QuotaType[i]) && fleet_params$QuotaType[i] > 0) {
-          quota_type <- c("None", "Catch quota", "Effort quota")[fleet_params$QuotaType[i] + 1]
-          message("  - Fleet ", i, " quota: ", quota_type)
-        }
-      }
-
-      message("  ✓ Fleet parameters configured")
-    }
-  }
-
-  message("\n✓ ECOSIM scenario configured successfully")
-  message("  Ready to run ", years, "-year simulation")
-  message("================================================================================\n")
-
-  return(scenario)
+  list(scenario = scenario, applied = applied, not_applied = not_applied)
 }

@@ -38,6 +38,9 @@ rpathModuleServer <- function(id, ecopath_import_reactive) {
       diagnostics = NULL,
       sensitivity = NULL,
       fishing_scenario = NULL,
+      balanced_params = NULL,  # params at the moment of the last successful balance (E2)
+      ecosim_meta = NULL,      # years / method / scenario / applied / not_applied of the last run
+      plot_trigger = NULL,
       status = "not_started",
       survey_trends = NULL   # result list from compute_survey_trends()
     )
@@ -376,7 +379,7 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
                 uiOutput(ns("scenario_selector")),
                 numericInput(ns("sim_years"), "Simulation Years", value = 50, min = 1, max = 200),
                 selectInput(ns("sim_method"), "Integration Method",
-                          choices = c("RK4" = "RK4", "AB" = "AB", "Euler" = "Euler"),
+                          choices = c("RK4" = "RK4", "AB" = "AB"),
                           selected = "RK4"),
                 actionButton(ns("btn_run_ecosim"), "Run Simulation",
                            icon = icon("rocket"), class = "btn-warning"),
@@ -1266,25 +1269,29 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
 
     # Run Ecopath mass balance
     observeEvent(input$btn_run_ecopath, {
-      rpath_values$survey_trends <- NULL
       if (is.null(rpath_values$params)) {
         showNotification("Please convert data to Rpath format first", type = "error")
         return()
       }
+      invalidate_downstream()  # results of an earlier balance are stale now
 
       tryCatch({
         showNotification("Running mass balance model...", type = "message")
 
-        rpath_values$ecopath_model <- run_ecopath_balance(
+        model <- run_ecopath_balance(
           rpath_values$params,
           balance = input$balance_model
         )
-
+        rpath_values$ecopath_model <- model
+        # Dynamic runs use the params this model was balanced from, never the
+        # live-edited ones (E2).
+        rpath_values$balanced_params <- data.table::copy(rpath_values$params)
         rpath_values$status <- "balanced"
 
         showNotification("Mass balance complete!", type = "message", duration = 3)
 
       }, error = function(e) {
+        warning(sprintf("[rpath] mass balance failed: %s", conditionMessage(e)), call. = FALSE)
         showNotification(paste("Ecopath error:", e$message), type = "error", duration = 10)
       })
     })
@@ -1481,76 +1488,73 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
 
     # Run Ecosim simulation
     observeEvent(input$btn_run_ecosim, {
-      if (is.null(rpath_values$ecopath_model)) {
+      if (is.null(rpath_values$ecopath_model) || is.null(rpath_values$balanced_params)) {
         showNotification("Please run mass balance first", type = "error")
         return()
       }
 
       tryCatch({
-        # Get ECOPATH data for scenario parameters
         ecopath_data <- ecopath_import_reactive()
+        years <- input$sim_years
+        method <- input$sim_method
+        selected_scenario_id <- suppressWarnings(as.numeric(input$selected_scenario))
+        use_scenario <- length(selected_scenario_id) == 1 && !is.na(selected_scenario_id) &&
+          selected_scenario_id > 0 && !is.null(ecopath_data$ecosim_scenarios)
 
-        # Check if a scenario is selected
-        selected_scenario_id <- as.numeric(input$selected_scenario)
-        use_scenario <- !is.null(selected_scenario_id) && selected_scenario_id > 0
-
-        if (use_scenario && !is.null(ecopath_data$ecosim_scenarios)) {
-          # Get scenario data
-          scenarios <- ecopath_data$ecosim_scenarios$scenarios
-          scenario_data <- scenarios[scenarios$ScenarioID == selected_scenario_id, ]
-
-          if (nrow(scenario_data) > 0) {
-            scenario_name <- scenario_data$ScenarioName[1]
-            showNotification(
-              paste("Running", input$sim_years, "year simulation with scenario:", scenario_name),
-              type = "message"
-            )
-          } else {
-            showNotification("Selected scenario not found. Using default parameters.", type = "warning")
-            use_scenario <- FALSE
-          }
-        } else {
-          showNotification(paste("Running", input$sim_years, "year simulation (default parameters)..."),
-                          type = "message")
-        }
-
-        # Setup scenario
+        scenario_name <- "Default (no imported scenario)"
+        applied <- character()
+        not_applied <- character()
         if (use_scenario) {
-          # Apply ECOSIM scenario parameters
-          scenario <- setup_ecosim_scenario_with_data(
+          setup <- setup_ecosim_scenario_with_data(
             rpath_values$ecopath_model,
+            rpath_values$balanced_params,
             ecosim_data = ecopath_data$ecosim_scenarios,
             scenario_id = selected_scenario_id,
-            years = input$sim_years,
-            method = input$sim_method
+            years = years,
+            group_data = ecopath_data$group_data
           )
+          scenario <- setup$scenario
+          applied <- setup$applied
+          not_applied <- setup$not_applied
+          scenarios <- ecopath_data$ecosim_scenarios$scenarios
+          scenario_name <- scenarios$ScenarioName[scenarios$ScenarioID == selected_scenario_id][1]
         } else {
-          # Use default parameters
-          scenario <- setup_ecosim_scenario(
-            rpath_values$ecopath_model,
-            years = input$sim_years,
-            method = input$sim_method
-          )
+          scenario <- setup_ecosim_scenario(rpath_values$ecopath_model, rpath_values$balanced_params,
+                                            years = years)
         }
 
-        # Run simulation
-        rpath_values$ecosim <- run_ecosim_simulation(scenario)
+        showNotification(sprintf("Running %d-year simulation (%s)...", years, method), type = "message")
+        result <- run_ecosim_simulation(scenario, method = method)
+        rpath_values$ecosim <- result
+        rpath_values$ecosim_meta <- list(years = years, method = method, scenario_name = scenario_name,
+                                         applied = applied, not_applied = not_applied)
+        rpath_values$plot_trigger <- stats::runif(1)
 
-        showNotification("Simulation complete!", type = "message", duration = 3)
+        applied_txt <- if (length(applied) > 0) paste0(" Applied: ", paste(applied, collapse = "; "), ".") else ""
+        showNotification(paste0("Simulation complete!", applied_txt), type = "message", duration = 5)
+        if (length(not_applied) > 0) {
+          showNotification(paste("Not applied (no Rpath equivalent):", paste(not_applied, collapse = "; ")),
+                           type = "warning", duration = 15)
+        }
 
       }, error = function(e) {
+        warning(sprintf("[rpath] Ecosim run failed: %s", conditionMessage(e)), call. = FALSE)
         showNotification(paste("Ecosim error:", e$message), type = "error", duration = 10)
       })
     })
 
     # Ecosim status
     output$ecosim_status <- renderUI({
-      if (!is.null(rpath_values$ecosim)) {
-        HTML(paste0("
-          <p style='color: green;'><i class='fa fa-check-circle'></i> <strong>Simulation complete!</strong></p>
-          <p>Years simulated: ", input$sim_years, "</p>
-        "))
-      }
+      meta <- rpath_values$ecosim_meta
+      if (is.null(rpath_values$ecosim) || is.null(meta)) return(NULL)
+      tags$div(
+        tags$p(style = "color: green;", icon("check-circle"), tags$strong(" Simulation complete!")),
+        tags$p(sprintf("%d years, %s integration. Scenario: %s", meta$years, meta$method, meta$scenario_name)),
+        if (length(meta$applied) > 0) tags$p(tags$strong("Applied: "), paste(meta$applied, collapse = "; ")),
+        if (length(meta$not_applied) > 0) {
+          tags$p(style = "color: #b45309;", tags$strong("Not applied: "), paste(meta$not_applied, collapse = "; "))
+        }
+      )
     })
 
     # Ecosim biomass plot
@@ -1559,7 +1563,13 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         plot.new()
         text(0.5, 0.5, "Run simulation to see results", cex = 1.5)
       } else {
-        plot_ecosim_results(rpath_values$ecosim, type = "biomass")
+        rpath_values$plot_trigger  # redraw on "Update Plot"
+        plot_ecosim_results(
+          rpath_values$ecosim,
+          groups = isolate(input$selected_groups),
+          type = isolate(input$plot_type) %||% "biomass",
+          show_legend = isolate(input$show_legend) %||% TRUE
+        )
       }
     })
 
@@ -1573,7 +1583,8 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         return(helpText("Run model first"))
       }
 
-      groups <- rpath_values$params$model$Group[rpath_values$params$model$Type < 3]
+      # Living groups only: detritus has no dynamics worth plotting by default.
+      groups <- rpath_values$params$model$Group[rpath_values$params$model$Type < 2]
 
       selectInput(
         ns("selected_groups"),
@@ -1766,7 +1777,7 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
 
     # Run sensitivity analysis
     observeEvent(input$btn_run_sensitivity, {
-      if (is.null(rpath_values$ecopath_model)) {
+      if (is.null(rpath_values$ecopath_model) || is.null(rpath_values$balanced_params)) {
         showNotification("Please run mass balance first", type = "error")
         return()
       }
@@ -1776,17 +1787,19 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
       tryCatch({
         showNotification("Running sensitivity analysis...", type = "message")
 
-        rpath_values$sensitivity <- run_sensitivity_analysis(
-          rpath_values$ecopath_model,
-          group = input$sens_group,
-          parameter = input$sens_parameter,
-          range = input$sensitivity_range,
-          steps = input$sensitivity_steps
+        result <- run_sensitivity_analysis(
+          rpath_values$balanced_params,
+          input$sens_group,
+          input$sens_parameter,
+          input$sensitivity_range,
+          input$sensitivity_steps
         )
+        rpath_values$sensitivity <- result
 
         showNotification("Sensitivity analysis complete!", type = "message", duration = 3)
 
       }, error = function(e) {
+        warning(sprintf("[rpath] sensitivity analysis failed: %s", conditionMessage(e)), call. = FALSE)
         showNotification(paste("Error:", e$message), type = "error", duration = 10)
       })
     })
@@ -1804,20 +1817,24 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         plot.new()
         text(0.5, 0.5, "Run sensitivity analysis to see results", cex = 1.5)
       } else {
-        # Plot sensitivity results
+        # Plot only the steps whose re-balance succeeded
         sens <- rpath_values$sensitivity
+        ok <- sens$balanced
+        n_failed <- sum(!ok)
 
-        par(mfrow = c(1, 1), mar = c(5, 4, 4, 2))
+        par(mfrow = c(1, 1), mar = c(5, 4, 5, 2))
         plot(
-          sens$param_values,
-          sens$total_biomass,
+          sens$param_values[ok],
+          sens$total_biomass[ok],
           type = "b",
           pch = 19,
           col = "#3498db",
           lwd = 2,
-          main = paste("Sensitivity:", input$sens_group, input$sens_parameter),
-          xlab = paste(input$sens_parameter, "Value"),
-          ylab = "Total System Biomass (t/km²)",
+          xlim = range(sens$param_values),
+          main = paste("Sensitivity:", sens$group, sens$parameter),
+          sub = if (n_failed > 0) sprintf("%d of %d steps failed to balance", n_failed, length(ok)) else NULL,
+          xlab = paste(sens$parameter, "value"),
+          ylab = "Total living biomass (t/km\u00b2)",
           cex.main = 1.3,
           cex.lab = 1.1
         )
@@ -1851,7 +1868,7 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
 
     # Run fishing scenario
     observeEvent(input$btn_run_scenario, {
-      if (is.null(rpath_values$ecopath_model)) {
+      if (is.null(rpath_values$ecopath_model) || is.null(rpath_values$balanced_params)) {
         showNotification("Please run mass balance first", type = "error")
         return()
       }
@@ -1867,28 +1884,31 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
                              input$effort_multiplier, "× effort..."),
                        type = "message")
 
-        rpath_values$fishing_scenario <- evaluate_fishing_scenario(
+        result <- evaluate_fishing_scenario(
           rpath_values$ecopath_model,
-          fleet = input$selected_fleet,
+          rpath_values$balanced_params,
+          fleet_name = input$selected_fleet,
           effort_multiplier = input$effort_multiplier,
           years = input$scenario_years
         )
+        rpath_values$fishing_scenario <- result
 
         showNotification("Scenario complete!", type = "message", duration = 3)
 
       }, error = function(e) {
+        warning(sprintf("[rpath] fishing scenario failed: %s", conditionMessage(e)), call. = FALSE)
         showNotification(paste("Error:", e$message), type = "error", duration = 10)
       })
     })
 
     # Scenario status
     output$scenario_status <- renderUI({
-      if (!is.null(rpath_values$fishing_scenario)) {
-        HTML(paste0("
-          <p style='color: green;'><i class='fa fa-check-circle'></i> <strong>Scenario complete!</strong></p>
-          <p>Effort multiplier: ", input$effort_multiplier, "×</p>
-          <p>Duration: ", input$scenario_years, " years</p>
-        "))
+      fs <- rpath_values$fishing_scenario
+      if (!is.null(fs)) {
+        tags$div(
+          tags$p(style = "color: green;", icon("check-circle"), tags$strong(" Scenario complete!")),
+          tags$p(sprintf("Fleet %s at %s\u00d7 effort for %d years", fs$fleet, fs$effort_multiplier, fs$years))
+        )
       }
     })
 
@@ -1898,7 +1918,9 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         plot.new()
         text(0.5, 0.5, "Run fishing scenario to see results", cex = 1.5)
       } else {
-        plot_ecosim_results(rpath_values$fishing_scenario, type = "biomass")
+        fs <- rpath_values$fishing_scenario
+        plot_ecosim_results(fs$scenario, type = "relative", baseline = fs$baseline,
+                            groups = input$selected_groups)
       }
     })
 

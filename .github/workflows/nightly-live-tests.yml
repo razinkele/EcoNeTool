@@ -150,3 +150,79 @@ jobs:
             stop_on_failure = TRUE
           )
         shell: Rscript {0}
+
+  # Rpath is GitHub-only (not on CRAN or r-universe) and compiles Rcpp, so the
+  # default CI does not install it and every Rpath test skips there. This job
+  # installs it at the SHA the E1-E3 work was written against and runs the
+  # Rpath test files. Non-blocking: an upstream Rpath change must not fail
+  # the nightly run, but a red job here means the Rpath tab needs a look.
+  rpath-tests:
+    name: Rpath tests (Rpath @ 55fe84d)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up R
+        uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.4.1'
+          use-public-rspm: true
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libcurl4-openssl-dev \
+            libssl-dev \
+            libxml2-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libpng-dev \
+            libgdal-dev \
+            libgeos-dev \
+            libproj-dev \
+            libudunits2-dev
+
+      - name: Install R dependencies
+        uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          packages: |
+            any::testthat
+            any::remotes
+            any::data.table
+            any::Rcpp
+            any::ggplot2
+            any::ggrepel
+            any::janitor
+            any::xml2
+            any::shiny
+            any::withr
+            any::httr
+            any::jsonlite
+            any::digest
+            any::DBI
+            any::RSQLite
+            any::R6
+            any::readxl
+            any::dplyr
+            any::igraph
+
+      - name: Install Rpath at the pinned SHA
+        run: |
+          Rscript -e 'remotes::install_github("NOAA-EDAB/Rpath@55fe84d6dc5fe50b9b45d9e931c07b23d0437fe5", upgrade = "never", dependencies = FALSE)'
+          Rscript -e 'cat("Rpath", as.character(packageVersion("Rpath")), "\n")'
+
+      - name: Run the Rpath test files
+        run: |
+          files <- c("test-rpath-params-schema.R", "test-rpath-ecosim.R",
+                     "test-rpath-server-edit-loop.R", "test-rpath-tl.R",
+                     "test-rpath-diagnostics.R")
+          res <- lapply(file.path("tests/testthat", files), testthat::test_file, reporter = "summary")
+          df <- do.call(rbind, lapply(res, as.data.frame))
+          cat("Failed:", sum(df$failed), " Errors:", sum(df$error), " Skipped:", sum(df$skipped), "\n")
+          if (sum(df$failed) > 0 || any(df$error)) quit(status = 1)
+        shell: Rscript {0}
