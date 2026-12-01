@@ -35,9 +35,22 @@ rpathModuleServer <- function(id, ecopath_import_reactive) {
       ecopath_model = NULL,
       mti = NULL,
       ecosim = NULL,
+      diagnostics = NULL,
+      sensitivity = NULL,
+      fishing_scenario = NULL,
       status = "not_started",
       survey_trends = NULL   # result list from compute_survey_trends()
     )
+
+    # Everything derived from a balance. An edit, reset or new conversion makes
+    # it stale, so clear it all and drop back to "converted" (E3 / F47).
+    invalidate_downstream <- function() {
+      for (slot in c("ecopath_model", "balanced_params", "mti", "ecosim", "ecosim_meta",
+                     "diagnostics", "sensitivity", "fishing_scenario", "survey_trends")) {
+        rpath_values[[slot]] <- NULL
+      }
+      if (!is.null(rpath_values$params)) rpath_values$status <- "converted"
+    }
 
     # Note: Integration functions are loaded globally in app.R
     # No need to source rpath_integration.R here as it's already available
@@ -683,9 +696,7 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
       tryCatch({
         # Clear old results BEFORE creating new ones to free memory
         rpath_values$params <- NULL
-        rpath_values$ecopath_model <- NULL
-        rpath_values$mti <- NULL
-        rpath_values$ecosim <- NULL
+        invalidate_downstream()
         gc()  # Trigger garbage collection
 
         showNotification("Converting to Rpath format...", type = "message")
@@ -697,10 +708,11 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
 
         rpath_values$status <- "converted"
 
-        # Store original params for reset functionality
+        # Store original params for reset functionality. Keep data.tables:
+        # Rpath::rpath() runs data.table syntax on params$model (F47).
         original_params(list(
-          model = as.data.frame(rpath_values$params$model),
-          diet = as.data.frame(rpath_values$params$diet)
+          model = data.table::copy(rpath_values$params$model),
+          diet = data.table::copy(rpath_values$params$diet)
         ))
 
         showNotification("Conversion successful!", type = "message", duration = 3)
@@ -716,11 +728,9 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
 
     # Display group parameters table (editable)
     output$group_params_table <- DT::renderDataTable({
-      # Force reactivity - wait for params to be available
-      req(rpath_values$params)
-
-      # Also require that status is "converted" to ensure conversion is complete
-      req(rpath_values$status == "converted")
+      # Gate on the params themselves, not on status: balancing sets status to
+      # "balanced", which used to blank the editor (F47).
+      req(!is.null(rpath_values$params$model))
 
       # Debug output (only shown when ECO_NT_DEBUG=true)
       if (exists("log_debug")) log_debug("Rpath", "Rendering group_params_table...")
@@ -876,6 +886,7 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
 
       # Update the parameter
       rpath_values$params$model[[col_name]][row] <- new_value
+      invalidate_downstream()
 
       showNotification(paste("Updated", col_name, "for group", row), type = "message", duration = 2)
     })
@@ -889,7 +900,8 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
     # Reset button
     observeEvent(input$btn_reset_groups, {
       if (!is.null(original_params())) {
-        rpath_values$params$model <- original_params()$model
+        rpath_values$params$model <- data.table::as.data.table(data.table::copy(original_params()$model))
+        invalidate_downstream()
         showNotification("Group parameters reset to original values", type = "message", duration = 3)
       }
     })
@@ -973,6 +985,7 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
       if (edit$status == "skip") return()  # Group column is not editable
 
       rpath_values$params$diet <- edit$diet
+      invalidate_downstream()
       showNotification("Updated diet value", type = "message", duration = 2)
     })
 
@@ -985,7 +998,8 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
     # Reset diet matrix
     observeEvent(input$btn_reset_diet, {
       if (!is.null(original_params())) {
-        rpath_values$params$diet <- data.table::as.data.table(original_params()$diet)
+        rpath_values$params$diet <- data.table::as.data.table(data.table::copy(original_params()$diet))
+        invalidate_downstream()
         showNotification("Diet matrix reset to original values", type = "message", duration = 3)
       }
     })
