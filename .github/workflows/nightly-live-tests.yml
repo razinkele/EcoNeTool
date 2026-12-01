@@ -187,29 +187,68 @@ jobs:
             libproj-dev \
             libudunits2-dev
 
+      # Same as ci.yml testthat-offline: a new CRAN duckdb without a P3M
+      # binary compiles for over 45 minutes. Install the binary from a dated
+      # snapshot; setup-r-dependencies keeps it (upgrade: false).
+      - name: Install duckdb binary from a P3M snapshot
+        run: |
+          Rscript -e 'install.packages("duckdb", repos = sprintf("https://p3m.dev/cran/__linux__/%s/2026-09-28", system("lsb_release -cs", intern = TRUE)))'
+          Rscript -e 'cat("duckdb", as.character(packageVersion("duckdb")), "\n")'
+
+      # The live-tests list (the Rpath module builds DT / bs4Dash outputs and
+      # source_app_dependencies() needs the rest) plus Rpath's own imports.
       - name: Install R dependencies
         uses: r-lib/actions/setup-r-dependencies@v2
         with:
           packages: |
             any::testthat
-            any::remotes
             any::data.table
+            any::worrms
+            any::rfishbase
+            any::httr
+            any::jsonlite
+            any::igraph
+            any::dplyr
+            any::tidyr
+            any::readr
+            any::readxl
+            any::RCurl
+            any::XML
+            any::plyr
+            any::ape
+            any::icesVocab
+            any::icesDatras
+            any::randomForest
+            any::DBI
+            any::RSQLite
+            any::digest
+            any::openssl
+            any::shiny
+            any::withr
+            any::yaml
+            any::sf
+            any::visNetwork
+            any::fluxweb
+            any::R6
+            any::MASS
+            any::leaflet
+            any::DT
+            any::bs4Dash
+            any::shinyWidgets
+            any::shinyBS
+            any::future
+            any::future.apply
+            any::plotly
+            any::processx
+            any::htmltools
+            any::writexl
+            any::SHARK4R
+            any::remotes
             any::Rcpp
             any::ggplot2
             any::ggrepel
             any::janitor
             any::xml2
-            any::shiny
-            any::withr
-            any::httr
-            any::jsonlite
-            any::digest
-            any::DBI
-            any::RSQLite
-            any::R6
-            any::readxl
-            any::dplyr
-            any::igraph
 
       - name: Install Rpath at the pinned SHA
         run: |
