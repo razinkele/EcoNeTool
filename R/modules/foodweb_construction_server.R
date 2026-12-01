@@ -192,12 +192,26 @@ foodweb_construction_server <- function(input, output, session, shared_data) {
     }
   })
 
-  # Initialize with example on startup
+  # Initialize on startup: Trait Research data if any, otherwise the example.
   observe({
     if (is.null(rv$trait_data)) {
-      rv$trait_data <- get_example_dataset("simple")
+      research <- isolate(shared_data$trait_data)
+      has_research <- !is.null(research) && nrow(research) > 0
+      rv$trait_data <- if (has_research) research else get_example_dataset("simple")
       rv$original_trait_data <- rv$trait_data
     }
+  })
+
+  # Adopt data sent from Trait Research ("Use in Food Web") automatically.
+  # Previously the startup example stayed loaded and the radio stayed on
+  # "Example Dataset", so a transfer was silently ignored unless the user
+  # also pressed "Use This Data" - and "Load Data" reloaded the example.
+  observeEvent(shared_data$trait_data, {
+    research <- shared_data$trait_data
+    req(nrow(research) > 0)
+    rv$trait_data <- research
+    rv$original_trait_data <- research
+    updateRadioButtons(session, "foodweb_input_method", selected = "research")
   })
 
   # Reset to original
