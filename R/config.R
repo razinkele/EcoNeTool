@@ -368,13 +368,13 @@ load_version_info <- function() {
 
   # Default version info (fallback)
   version_info <- list(
-    VERSION = "1.7.10",
-    VERSION_NAME = "Survey Completeness",
-    RELEASE_DATE = "2026-10-21",
+    VERSION = "1.7.11",
+    VERSION_NAME = "Trait Handoff",
+    RELEASE_DATE = "2026-12-01",
     STATUS = "stable",
     MAJOR = 1,
     MINOR = 7,
-    PATCH = 10
+    PATCH = 11
   )
 
   # Try to read VERSION file
