@@ -76,14 +76,7 @@ run_ecopath_balance <- function(rpath_params, balance = TRUE) {
       }
     }
 
-    # 4. DetFate (detritus fate) - set to 0 if NA (no mortality goes to detritus)
-    if ("DetFate" %in% names(model)) {
-      na_detfate <- is.na(model$DetFate)
-      if (any(na_detfate)) {
-        message(sprintf("  → Setting DetFate to 0 for %d groups with NA values", sum(na_detfate)))
-        model$DetFate[na_detfate] <- 0.0
-      }
-    }
+    # (Detritus fate lives in Rpath's per-pool columns, written by the converter - E1.)
 
     # 5. Check for insufficient parameters
     issues <- character()

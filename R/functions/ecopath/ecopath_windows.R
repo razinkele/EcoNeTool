@@ -246,6 +246,18 @@ parse_ecopath_native_windows <- function(db_file) {
       })
     }
 
+    # Catches per group and fleet (landings and discards) from EcopathCatch (F42)
+    catch_data <- NULL
+    if ("EcopathCatch" %in% tables) {
+      message("Reading catches from EcopathCatch table...")
+      tryCatch({
+        catch_data <- RODBC::sqlFetch(con, "EcopathCatch", stringsAsFactors = FALSE)
+        message("  → Loaded ", nrow(catch_data), " catch entries")
+      }, error = function(e) {
+        warning(paste0("[ecopath] could not read EcopathCatch table: ", conditionMessage(e)), call. = FALSE)
+      })
+    }
+
     # Try to read pedigree/calibration data from EcopathGroupPedigree table
     pedigree_data <- NULL
     if ("EcopathGroupPedigree" %in% tables) {
@@ -399,6 +411,7 @@ parse_ecopath_native_windows <- function(db_file) {
       metadata = metadata,
       stanza_params = stanza_params,
       fleet_data = fleet_data,
+      catch_data = catch_data,
       discard_fate = discard_fate,
       pedigree_data = pedigree_data,
       pedigree_levels = pedigree_levels,

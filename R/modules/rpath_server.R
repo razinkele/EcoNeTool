@@ -1248,12 +1248,20 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
 
     # Conversion status
     output$conversion_status <- renderUI({
-      if (!is.null(rpath_values$params)) {
-        HTML(paste0("
-          <p style='color: green;'><i class='fa fa-check-circle'></i> <strong>Conversion successful!</strong></p>
-          <p>Ready for mass balance modeling.</p>
-        "))
+      params <- rpath_values$params
+      if (is.null(params)) return(NULL)
+      fs <- attr(params, "fleet_summary")
+      fishing <- if (isTRUE(attr(params, "econetool_dummy_fleet")) || is.null(fs)) {
+        "No fleet data: the model has no fishing."
+      } else {
+        sprintf("Fleets: %s (%d landings / %d discards imported).",
+                paste(fs$fleets, collapse = ", "), fs$n_landings, fs$n_discards)
       }
+      tags$div(
+        tags$p(style = "color: green;", icon("check-circle"), tags$strong(" Conversion successful!")),
+        tags$p(fishing),
+        tags$p("Ready for mass balance modeling.")
+      )
     })
 
     # Run Ecopath mass balance
@@ -1829,10 +1837,11 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         return(helpText("Convert model first"))
       }
 
-      fleets <- rpath_values$params$model$Group[rpath_values$params$model$Type == 3]
+      fleets <- rpath_fishing_fleets(rpath_values$params)
 
       if (length(fleets) == 0) {
-        return(helpText("No fleets found in model"))
+        return(helpText(paste("No fishing fleets in the imported model;",
+                              "fishing scenarios need EcopathFleet/EcopathCatch data")))
       }
 
       selectInput(ns("selected_fleet"), "Select Fleet",
@@ -1847,7 +1856,11 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         return()
       }
 
-      req(input$selected_fleet)
+      if (length(rpath_fishing_fleets(rpath_values$params)) == 0 || is.null(input$selected_fleet)) {
+        showNotification("No fishing fleets in the imported model; a fishing scenario cannot run.",
+                         type = "warning")
+        return()
+      }
 
       tryCatch({
         showNotification(paste("Running fishing scenario:",

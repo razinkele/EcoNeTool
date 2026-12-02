@@ -140,9 +140,25 @@ parse_ecopath_native_linux <- function(db_file) {
       }
     }
 
+    # Fleets, catches and discard fate (F42). A missing table is NULL plus a
+    # warning; the converter then falls back to a model without fishing.
+    read_optional <- function(tname) {
+      if (!tname %in% tables) return(NULL)
+      tryCatch(Hmisc::mdb.get(db_file, tables = tname), error = function(e) {
+        warning(paste0("[ecopath] could not read ", tname, ": ", conditionMessage(e)), call. = FALSE)
+        NULL
+      })
+    }
+    fleet_data <- read_optional("EcopathFleet")
+    catch_data <- read_optional("EcopathCatch")
+    discard_fate <- read_optional("EcopathDiscardFate")
+
     return(list(
       group_data = group_table,
       diet_data = diet_table,
+      fleet_data = fleet_data,
+      catch_data = catch_data,
+      discard_fate = discard_fate,
       tables = tables,
       metadata = metadata,
       method = "Hmisc + mdbtools (Linux/Mac)"

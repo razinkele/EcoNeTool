@@ -211,6 +211,130 @@ check_rpath_installed <- function() {
 }
 
 # ==============================================================================
+# FLEETS, CATCHES AND DETRITUS FATE (E1 / F42)
+# ==============================================================================
+
+# EwE codes a missing value as -9999; a catch or fate cell like that is 0.
+.ewe_zero_missing <- function(x) {
+  x <- suppressWarnings(as.numeric(x))
+  x[is.na(x) | x <= -9000] <- 0
+  x
+}
+
+#' Fleet names and landing / discard matrices from EwE fleet and catch tables
+#'
+#' @param groups Non-fleet groups (GroupID, GroupName, Type), in model order.
+#' @param fleet_data EcopathFleet (FleetID, FleetName, optional Sequence), or NULL.
+#' @param catch_data EcopathCatch (GroupID, FleetID, Landing, Discards), or NULL.
+#' @return `list(fleets, fleet_ids, landings, discards)`. `landings` and
+#'   `discards` are group x fleet matrices; `fleet_ids` names each fleet by its
+#'   FleetID. Catch rows whose GroupID or FleetID is unknown are dropped with a
+#'   warning.
+#' @keywords internal
+build_fleet_table <- function(groups, fleet_data, catch_data) {
+  groups <- groups[groups$Type < 3, , drop = FALSE]
+  fleets <- character(0)
+  fleet_ids <- character(0)
+  if (!is.null(fleet_data) && nrow(fleet_data) > 0) {
+    if ("Sequence" %in% names(fleet_data)) {
+      fleet_data <- fleet_data[order(fleet_data$Sequence), , drop = FALSE]
+    }
+    fleets <- make.unique(trimws(as.character(fleet_data$FleetName)))
+    fleet_ids <- stats::setNames(as.character(fleet_data$FleetID), fleets)
+  }
+
+  dims <- list(groups$GroupName, fleets)
+  landings <- matrix(0, nrow(groups), length(fleets), dimnames = dims)
+  discards <- matrix(0, nrow(groups), length(fleets), dimnames = dims)
+
+  if (length(fleets) > 0 && !is.null(catch_data) && nrow(catch_data) > 0) {
+    g <- groups$GroupName[match(catch_data$GroupID, groups$GroupID)]
+    f <- fleets[match(as.character(catch_data$FleetID), fleet_ids)]
+    unknown <- is.na(g) | is.na(f)
+    if (any(unknown)) {
+      warning(sprintf(
+        "[rpath] dropped %d EcopathCatch row(s) with unknown GroupID/FleetID: %s",
+        sum(unknown),
+        paste(sprintf("(%s, %s)", catch_data$GroupID[unknown], catch_data$FleetID[unknown]), collapse = ", ")
+      ), call. = FALSE)
+    }
+    land <- .ewe_zero_missing(catch_data$Landing)
+    disc <- if ("Discards" %in% names(catch_data)) .ewe_zero_missing(catch_data$Discards) else 0 * land
+    for (i in which(!unknown)) {
+      landings[g[i], f[i]] <- landings[g[i], f[i]] + land[i]
+      discards[g[i], f[i]] <- discards[g[i], f[i]] + disc[i]
+    }
+  }
+
+  list(fleets = fleets, fleet_ids = fleet_ids, landings = landings, discards = discards)
+}
+
+#' Detritus-fate matrix (groups and fleets x detritus pools)
+#'
+#' The fate of a group's losses is EcopathDietComp.DetritusFate on the rows
+#' whose PreyID is a detritus group. A fleet's discard fate comes from
+#' EcopathDiscardFate. Living groups and fleets with no fate send everything to
+#' the first detritus pool, with one warning per kind.
+#'
+#' @param groups Non-fleet groups (GroupID, GroupName, Type), in model order.
+#' @param diet_data EcopathDietComp, optionally with DetritusFate.
+#' @param discard_fate EcopathDiscardFate (GroupID, FleetID, DiscardFate), or NULL.
+#' @param fleet_table Result of build_fleet_table().
+#' @return Numeric matrix, rows = groups then fleets, columns = detritus names.
+#' @keywords internal
+build_detfate_table <- function(groups, diet_data, discard_fate, fleet_table) {
+  groups <- groups[groups$Type < 3, , drop = FALSE]
+  det <- groups[groups$Type == 2, , drop = FALSE]
+  if (nrow(det) == 0) stop("The model has no detritus group (Type 2); Rpath needs at least one")
+  fleets <- fleet_table$fleets
+  fate <- matrix(0, nrow(groups) + length(fleets), nrow(det),
+                 dimnames = list(c(groups$GroupName, fleets), det$GroupName))
+
+  if (!is.null(diet_data) && "DetritusFate" %in% names(diet_data)) {
+    rows <- diet_data[diet_data$PreyID %in% det$GroupID, , drop = FALSE]
+    pred <- groups$GroupName[match(rows$PredID, groups$GroupID)]
+    pool <- det$GroupName[match(rows$PreyID, det$GroupID)]
+    val <- .ewe_zero_missing(rows$DetritusFate)
+    ok <- !is.na(pred) & !is.na(pool)
+    for (i in which(ok)) fate[pred[i], pool[i]] <- val[i]
+  }
+
+  if (length(fleets) > 0 && !is.null(discard_fate) && nrow(discard_fate) > 0) {
+    f <- fleets[match(as.character(discard_fate$FleetID), fleet_table$fleet_ids)]
+    pool <- det$GroupName[match(discard_fate$GroupID, det$GroupID)]
+    val <- .ewe_zero_missing(discard_fate$DiscardFate)
+    for (i in which(!is.na(f) & !is.na(pool))) fate[f[i], pool[i]] <- val[i]
+  }
+
+  # Type < 2 is "living", including mixotrophs (0 < Type < 1).
+  living <- groups$GroupName[groups$Type < 2]
+  no_fate <- living[rowSums(fate[living, , drop = FALSE]) == 0]
+  if (length(no_fate) > 0) {
+    fate[no_fate, 1] <- 1
+    warning(sprintf("[rpath] no detritus fate for %d group(s); sent to '%s': %s",
+                    length(no_fate), det$GroupName[1], paste(no_fate, collapse = ", ")), call. = FALSE)
+  }
+  no_disc <- fleets[rowSums(fate[fleets, , drop = FALSE]) == 0]
+  if (length(no_disc) > 0) {
+    fate[no_disc, 1] <- 1
+    warning(sprintf("[rpath] no discard fate for fleet(s) %s; sent to '%s'",
+                    paste(no_disc, collapse = ", "), det$GroupName[1]), call. = FALSE)
+  }
+  fate
+}
+
+#' Real fishing fleets of a converted model (Type 3, excluding DummyFleet)
+#'
+#' @param params Rpath params from convert_ecopath_to_rpath(), or NULL.
+#' @return Character vector of fleet names.
+#' @keywords internal
+rpath_fishing_fleets <- function(params) {
+  if (is.null(params) || is.null(params$model)) return(character(0))
+  fleets <- params$model$Group[params$model$Type == 3]
+  setdiff(fleets, "DummyFleet")
+}
+
+# ==============================================================================
 # DATA CONVERSION: ECOPATH DATABASE → RPATH FORMAT
 # ==============================================================================
 
@@ -265,49 +389,52 @@ convert_ecopath_to_rpath <- function(ecopath_data, model_name = "EcoNeTool Model
          "\nType must be: 0 (consumer), 1 (producer), 2 (detritus), or 3 (fleet)")
   }
 
-  # Filter out groups with Type < 0 (usually invalid entries)
-  living_groups <- groups[!is.na(groups$Type) & groups$Type >= 0, ]
+  # Filter out groups with Type < 0 (usually invalid entries). EwE never stores
+  # fleets as Type-3 EcopathGroup rows; any that a CSV import carries are
+  # treated as fleets with no catch data.
+  groups <- groups[!is.na(groups$Type) & groups$Type >= 0, ]
+  csv_fleets <- trimws(groups$GroupName[groups$Type == 3])
 
-  # Check if there are any fleet groups (Type == 3)
-  # Rpath package has a bug where it fails if there are no fleets
-  # Workaround: Add a dummy fleet if none exist
-  has_fleets <- any(living_groups$Type == 3)
+  # Rpath reads its columns positionally and expects living groups, then
+  # detritus, then fleets. EwE databases list detritus by GroupID, often first.
+  living_groups <- groups[groups$Type < 3, ]
+  seq_key <- if ("Sequence" %in% names(living_groups)) living_groups$Sequence else seq_len(nrow(living_groups))
+  living_groups <- living_groups[order(living_groups$Type == 2, seq_key), ]
 
-  if (!has_fleets) {
-    message("  → No fleets detected, adding dummy fleet for Rpath compatibility")
-
-    # Create a dummy fleet entry
-    dummy_fleet <- living_groups[1, ]  # Copy structure from first group
-    dummy_fleet$GroupName <- "DummyFleet"
-    dummy_fleet$GroupID <- max(living_groups$GroupID, na.rm = TRUE) + 1
-    dummy_fleet$Type <- 3  # Fleet type
-    dummy_fleet$Biomass <- NA
-    dummy_fleet$ProdBiom <- NA
-    dummy_fleet$ConsBiom <- NA
-    dummy_fleet$EcoEfficiency <- NA
-
-    # Add to living_groups
-    living_groups <- rbind(living_groups, dummy_fleet)
+  # Fleets, landings and discards (EcopathFleet / EcopathCatch, F42)
+  fleet_table <- build_fleet_table(living_groups, ecopath_data$fleet_data, ecopath_data$catch_data)
+  if (length(fleet_table$fleets) == 0 && length(csv_fleets) > 0) {
+    fleet_table <- build_fleet_table(
+      living_groups,
+      data.frame(FleetID = seq_along(csv_fleets), FleetName = csv_fleets, stringsAsFactors = FALSE),
+      NULL
+    )
   }
+  dummy_fleet <- length(fleet_table$fleets) == 0
+  if (dummy_fleet) {
+    # Rpath's 1:length(fleet.group) loops break with zero fleets.
+    message("  → No fleet data: adding DummyFleet (the model has no fishing)")
+    fleet_table <- build_fleet_table(
+      living_groups,
+      data.frame(FleetID = -1, FleetName = "DummyFleet", stringsAsFactors = FALSE),
+      NULL
+    )
+  }
+  fleets <- fleet_table$fleets
 
-  n_groups <- nrow(living_groups)
-  n_living <- sum(living_groups$Type == 0 | living_groups$Type == 1)
+  n_living <- sum(living_groups$Type < 2)
   n_detritus <- sum(living_groups$Type == 2)
-  n_fleets <- sum(living_groups$Type == 3)
-
-  message("  → Total groups: ", n_groups)
   message("  → Living groups: ", n_living)
   message("  → Detritus pools: ", n_detritus)
-  if (n_fleets > 0) message("  → Fleets: ", n_fleets)
+  message("  → Fleets: ", paste(fleets, collapse = ", "))
 
-  # Create Rpath parameter structure
-  # Initialize with create.rpath.params()
-  # Note: stgroup parameter is not used in create.rpath.params
-  # Stanza information is set separately in the stanzas list
   params <- Rpath::create.rpath.params(
-    group = living_groups$GroupName,  # Group names already trimmed above
-    type = living_groups$Type
+    group = c(living_groups$GroupName, fleets),
+    type = c(living_groups$Type, rep(3, length(fleets)))
   )
+  model <- params$model
+  n_fleet_rows <- length(fleets)
+  pad <- function(x) c(x, rep(NA_real_, n_fleet_rows))
 
   # ===========================================================================
   # BASIC PARAMETERS (from EcopathGroup table)
@@ -323,57 +450,60 @@ convert_ecopath_to_rpath <- function(ecopath_data, model_name = "EcoNeTool Model
 
   # Biomass (B) - tons/km²
   # Total-area biomass (Biomass in habitat area x Area); see ewe_group_biomass().
-  params$model$Biomass <- ewe_group_biomass(living_groups)
-
-  # Production/Biomass ratio (P/B) - per year
-  params$model$PB <- clean_ecopath_missing(living_groups$ProdBiom)
-
-  # Consumption/Biomass ratio (Q/B) - per year
-  params$model$QB <- clean_ecopath_missing(living_groups$ConsBiom)
-
-  # Ecotrophic Efficiency (EE) - proportion (0-1)
+  data.table::set(model, j = "Biomass", value = pad(ewe_group_biomass(living_groups)))
+  data.table::set(model, j = "PB", value = pad(clean_ecopath_missing(living_groups$ProdBiom)))
+  data.table::set(model, j = "QB", value = pad(clean_ecopath_missing(living_groups$ConsBiom)))
   if ("EcoEfficiency" %in% names(living_groups)) {
-    params$model$EE <- clean_ecopath_missing(living_groups$EcoEfficiency)
+    ee <- clean_ecopath_missing(living_groups$EcoEfficiency)
+    ee[living_groups$Type == 2] <- NA  # EwE stores an EE for detritus; Rpath rejects it
+    data.table::set(model, j = "EE", value = pad(ee))
   }
-
-  # Biomass accumulation rate
-  if ("BiomAccRate" %in% names(living_groups)) {
-    params$model$BioAcc <- clean_ecopath_missing(living_groups$BiomAccRate)
+  # Rpath's BioAcc is absolute (t/km2/yr), i.e. EwE's BiomAcc. EwE's
+  # BiomAccRate is BiomAcc / Biomass; feeding the rate in as an absolute value
+  # gave e.g. EE = -77 for a 0.006 t/km2 seabird with rate -0.1.
+  if ("BiomAcc" %in% names(living_groups)) {
+    data.table::set(model, j = "BioAcc", value = pad(clean_ecopath_missing(living_groups$BiomAcc)))
+  } else if ("BiomAccRate" %in% names(living_groups)) {
+    ba <- clean_ecopath_missing(living_groups$BiomAccRate) * ewe_group_biomass(living_groups)
+    data.table::set(model, j = "BioAcc", value = pad(ba))
   }
-
-  # Unassimilated/Consumption (GE) - gross efficiency
   if ("Unassim" %in% names(living_groups)) {
-    params$model$Unassim <- clean_ecopath_missing(living_groups$Unassim)
-  }
-
-  # Detritus fate - how mortality becomes detritus
-  if ("DetritusFate" %in% names(living_groups)) {
-    params$model$DetFate <- clean_ecopath_missing(living_groups$DetritusFate)
-    # Replace NA values with 0 (no mortality goes to detritus)
-    # Rpath can't handle NA values in DetFate
-    params$model$DetFate[is.na(params$model$DetFate)] <- 0.0
-  } else {
-    # If column doesn't exist, initialize with 0 for all groups
-    params$model$DetFate <- rep(0.0, nrow(params$model))
+    data.table::set(model, j = "Unassim", value = pad(clean_ecopath_missing(living_groups$Unassim)))
   }
 
   # ===========================================================================
-  # FISHERIES DATA (catches, landings, discards)
+  # DETRITUS FATE, LANDINGS AND DISCARDS (Rpath's own columns, F42)
   # ===========================================================================
 
-  # Total catch
-  if ("Catch" %in% names(living_groups)) {
-    params$model$Catch <- clean_ecopath_missing(living_groups$Catch)
+  fate <- build_detfate_table(living_groups, diet, ecopath_data$discard_fate, fleet_table)
+  for (pool in colnames(fate)) {
+    data.table::set(model, j = pool, value = unname(fate[model$Group, pool]))
   }
-
-  # Immigration
-  if ("Immigration" %in% names(living_groups)) {
-    params$model$Immigration <- clean_ecopath_missing(living_groups$Immigration)
+  for (f in fleets) {
+    data.table::set(model, j = f, value = pad(unname(fleet_table$landings[, f])))
+    data.table::set(model, j = paste0(f, ".disc"), value = pad(unname(fleet_table$discards[, f])))
   }
+  params$model <- model
+  if (dummy_fleet) attr(params, "econetool_dummy_fleet") <- TRUE
+  attr(params, "fleet_summary") <- list(
+    fleets = if (dummy_fleet) character(0) else fleets,
+    n_landings = sum(fleet_table$landings > 0),
+    n_discards = sum(fleet_table$discards > 0)
+  )
 
-  # Emigration
-  if ("Emigration" %in% names(living_groups)) {
-    params$model$Emigration <- clean_ecopath_missing(living_groups$Emigration)
+  # Catch / Immigration / Emigration have no Rpath column. Keep them for
+  # display only; extra list elements are ignored by rpath().
+  extra_cols <- intersect(c("Catch", "Immigration", "Emigration"), names(living_groups))
+  if (length(extra_cols) > 0) {
+    extras <- data.frame(Group = living_groups$GroupName, stringsAsFactors = FALSE)
+    for (col in extra_cols) extras[[col]] <- .ewe_zero_missing(living_groups[[col]])
+    params$econetool_extras <- extras
+    moved <- intersect(c("Immigration", "Emigration"), extra_cols)
+    moved <- moved[vapply(moved, function(col) any(extras[[col]] != 0), logical(1))]
+    if (length(moved) > 0) {
+      warning(sprintf("[rpath] %s not represented in Rpath and not applied",
+                      paste(moved, collapse = " / ")), call. = FALSE)
+    }
   }
 
   # ===========================================================================
@@ -472,6 +602,19 @@ convert_ecopath_to_rpath <- function(ecopath_data, model_name = "EcoNeTool Model
       warning("Group '", group_name, "' has invalid EE: ", ee, " (must be 0-1)")
     }
   }
+
+  # Rpath's own schema check. Its warnings are kept on the object and
+  # re-raised; hard failures are reported by the balance step.
+  check_warnings <- character()
+  withCallingHandlers(
+    Rpath::check.rpath.params(params),
+    warning = function(w) {
+      check_warnings <<- c(check_warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  attr(params, "check_warnings") <- check_warnings
+  for (msg in check_warnings) warning(paste("[rpath] check.rpath.params:", msg), call. = FALSE)
 
   message("✓ Validation complete")
   message("✓ Conversion complete")
