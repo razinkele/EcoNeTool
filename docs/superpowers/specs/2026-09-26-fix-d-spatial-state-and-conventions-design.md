@@ -33,7 +33,7 @@ enforced** with AST guard tests, so they stop regressing.
 | F63 | low | `spatial_server.R:1024`; `R/functions/emodnet_habitat_utils.R:708` | CONFIRMED | The overlay overwrites `spatial_hex_grid`. A second overlay merges onto existing habitat columns, which gives `.x/.y` and "replacement has 0 rows" |
 | F80 | med | `R/functions/trait_lookup/api_trait_databases.R:134,221,274,353,432`; `database_lookups.R:714-721,729-731` | CONFIRMED | Five handlers use `message()`, and the result lists have no `error` field. PTDB `switch` is case-sensitive; an unknown strategy becomes `primary_producer`/TL 1 |
 | F16 | low | `api_trait_databases.R:186` (+ the 5 handlers above) | CONFIRMED | `taxon_id == ""` errors on NA. Same handler set as F80, merged into it |
-| F39 | low | `R/functions/ml_trait_prediction.R:83,124,286` | CONFIRMED | wd-relative `models/trait_ml_models.rds`. Both handlers use `message()`, so ML switches off invisibly |
+| ~~F39~~ | ~~low~~ | ~~`R/functions/ml_trait_prediction.R:83,124,286`~~ | FIXED (1.7.4 / 1.7.9) | ~~wd-relative `models/trait_ml_models.rds`. Both handlers use `message()`, so ML switches off invisibly~~ Now `ml_models_path()` + `warning()` handlers |
 | F53 | low | `R/functions/ecopath/ecopath_windows.R:204,217,232,244,260,272,290,368`; `ecopath_unix.R:86,107,133` | CONFIRMED | Optional-table handlers use `message()`. unix:133 is a bare `NULL` |
 | F15 | low | `R/functions/ices_lookups.R:388,396,403` | CONFIRMED | `result$error <<-` in the tryCatch **body** (the function frame) raises "object 'result' not found". The AST sweep found no other instance |
 | F14 | med | `ices_lookups.R:279-330` (calls), `:349` (cache write) | CONFIRMED | `with_timeout(on_timeout = NULL)` is silent, partial frames are cached for the process lifetime, and a full timeout returns `"no DATRAS rows"`. `trait_research_server.R:583` classifies that string as legitimate absence |
@@ -166,7 +166,7 @@ adding a `# swallow-ok: <reason>` comment inside the handler.
 | `trait_lookup/database_lookups.R` | 69, 74, 202, 988 | Convert. `with_timeout(on_timeout = NULL)` still returns NULL on timeout, so only non-timeout errors warn |
 | `trait_lookup/database_lookups.R` | 798, 803, 910 | Convert. At 910, warn in the non-timeout branch only |
 | `trait_lookup/csv_trait_databases.R` | 30 / 25 | Convert / Allow (normalizePath fallback) |
-| `ml_trait_prediction.R` | 124, 286 | Convert. The missing-file branch at 86-87 also becomes `warning()`, and line 83 becomes `app_path("models/trait_ml_models.rds")` (F39) |
+| ~~`ml_trait_prediction.R`~~ | ~~124, 286~~ | Done (F39, fixed in 1.7.4 / 1.7.9) |
 | `ecopath/ecopath_windows.R` | 204, 217, 232, 244, 260, 272, 290, 368 | Convert (F53) |
 | `ecopath/ecopath_unix.R` | 86, 107, 133 | Convert (F53) |
 | `taxonomic_api_utils.R` | 76, 165, 279, 310, 355, 480, 644, 746 / 566 | Convert / Allow (numeric coercion). Rebase on C |

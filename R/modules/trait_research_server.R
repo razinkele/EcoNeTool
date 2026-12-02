@@ -382,7 +382,12 @@ trait_research_server <- function(input, output, session, shared_data) {
     rv$lookup_in_progress <- TRUE
 
     # Database settings
-    databases_to_check <- input$trait_research_databases
+    # Nothing ticked arrives as NULL, which the orchestrator would read as
+    # "no filter"; it means WoRMS taxonomy only (F73).
+    databases_to_check <- input$trait_research_databases %||% character(0)
+    # A narrowed selection bypasses both trait caches: a subset result must
+    # never be served to, or stored for, a full-set lookup.
+    db_subset <- is_database_subset(databases_to_check)
     db_names <- c(
       "worms" = "WoRMS",
       "fishbase" = "FishBase",
@@ -391,9 +396,13 @@ trait_research_server <- function(input, output, session, shared_data) {
       "freshwater" = "freshwaterecology.info",
       "maredat" = "MAREDAT",
       "ptdb" = "PTDB",
-      "algaebase" = "AlgaeBase",
-      "shark" = "SHARK"
+      "algaebase" = "AlgaeBase"
     )
+    db_label <- if (length(databases_to_check) == 0) {
+      "WoRMS taxonomy only"
+    } else {
+      paste(db_names[databases_to_check], collapse = ", ")
+    }
 
     # File paths for local databases
     biotic_file <- if ("biotic" %in% databases_to_check) file.path("data", "biotic_traits.csv") else NULL
@@ -415,7 +424,7 @@ trait_research_server <- function(input, output, session, shared_data) {
       value = 0,
       detail = sprintf("Looking up %d species in %s",
                        length(species_list),
-                       paste(sapply(databases_to_check, function(x) db_names[x]), collapse = ", "))
+                       db_label)
     )
 
     # Console output
@@ -423,7 +432,7 @@ trait_research_server <- function(input, output, session, shared_data) {
     cat("TRAIT RESEARCH - AUTOMATED LOOKUP\n")
     cat("========================================\n")
     cat("Species:", length(species_list), "\n")
-    cat("Databases:", paste(sapply(databases_to_check, function(x) db_names[x]), collapse = ", "), "\n")
+    cat("Databases:", db_label, "\n")
     cat("========================================\n\n")
 
     # Run lookup
@@ -449,9 +458,14 @@ trait_research_server <- function(input, output, session, shared_data) {
         # Check cache. read_cache_field() applies the 30-day TTL, the shape
         # guard (a classify_species_api {data,...} envelope collides on the
         # same filename - deep-analysis #4) and the config-hash match (F72).
+        # A narrowed database selection never reads the full-set cache (F73).
         cache_file <- file.path(cache_dir, paste0(gsub(" ", "_", species), ".rds"))
-        cached_traits <- read_cache_field(cache_file, "traits", config_hash = cfg_hash,
-                                          vocab_version = vocab_ver)
+        cached_traits <- if (db_subset) {
+          NULL
+        } else {
+          read_cache_field(cache_file, "traits", config_hash = cfg_hash,
+                           vocab_version = vocab_ver)
+        }
         if (!is.null(cached_traits)) {
           cat("  -> Using cached data\n")
           results_list[[i]] <- cached_traits
@@ -481,7 +495,8 @@ trait_research_server <- function(input, output, session, shared_data) {
           biotic_file = biotic_file,
           maredat_file = maredat_file,
           ptdb_file = ptdb_file,
-          cache_dir = cache_dir
+          cache_dir = if (db_subset) NULL else cache_dir,
+          databases = databases_to_check
         )
 
         results_list[[i]] <- full_result
