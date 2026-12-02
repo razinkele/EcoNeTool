@@ -146,9 +146,9 @@ Consumer ↓          | MS1   MS2   MS3   MS4   MS5   MS6
 EP1 (Pelagic)       | 0.95  0.95  0.80  0.50  0.05  0.05
 EP2 (Benthopelagic) | 0.80  0.80  0.95  0.80  0.50  0.50
 EP3 (Epibenthic)    | 0.50  0.50  0.80  0.95  0.80  0.80
-EP4 (Endobenthic)   | 0.05  0.05  0.50  0.80  0.05  0.05
+EP4 (Endobenthic)   | 0.80  0.80  0.50  0.20  0.05  0.05
 ```
-**Pattern:** Position affects accessible prey sizes.
+**Pattern:** Position affects accessible prey sizes. Burrowers (EP4) feed mainly on small particles and small prey.
 
 ### 5. PR × MS (Resource Protection × Resource Size)
 ```

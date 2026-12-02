@@ -76,3 +76,14 @@ test_that("the consumers #49 and #50 named as prey-less now have prey", {
   expect_false(any(has_prey(coastal, construct_trait_foodweb(coastal, extended_sizes = FALSE),
                             c("Copepod_small", "Seal_grey"))))
 })
+
+test_that("burrowing filter and deposit feeders reach small prey (EP4 row)", {
+  expect_equal(unname(EP_MS["EP4", ]), c(0.80, 0.80, 0.50, 0.20, 0.05, 0.05))
+  coastal <- read_example("trait_foodweb_coastal_ecosystem.csv")
+  adj <- construct_trait_foodweb(coastal)
+  expect_true(all(has_prey(coastal, adj, c("Bacteria", "Bivalve_small"))))
+  rownames(adj) <- colnames(adj) <- coastal$species
+  expect_equal(adj["Bivalve_small", "Phytoplankton_diatom"], 1)
+  consumers <- coastal$species[coastal$FS != "FS0"]
+  expect_true(all(has_prey(coastal, adj, consumers)))
+})
