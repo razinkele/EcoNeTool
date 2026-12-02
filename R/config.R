@@ -368,13 +368,13 @@ load_version_info <- function() {
 
   # Default version info (fallback)
   version_info <- list(
-    VERSION = "1.8.2",
-    VERSION_NAME = "Habitat Biomass",
+    VERSION = "1.8.3",
+    VERSION_NAME = "EwE Parity",
     RELEASE_DATE = "2026-12-02",
     STATUS = "stable",
     MAJOR = 1,
     MINOR = 8,
-    PATCH = 2
+    PATCH = 3
   )
 
   # Try to read VERSION file
