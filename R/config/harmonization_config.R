@@ -149,7 +149,8 @@ TRAIT_VOCAB <- local({
     # `match` entry (taxonomy field -> regex, case-insensitive) matches, its
     # optional `text` regex matches the trait text, and at least one of its
     # `flag`s (taxonomic_rules switches in the harmonization settings) is on.
-    # `override_text = TRUE` rules win over text patterns (protection only).
+    # `override_text = TRUE` rules win over text patterns (protection and
+    # mobility).
     # environmental_pelagic runs BEFORE the depth rule, environmental after it.
     # Despite its name, environmental_pelagic also holds the infaunal-bivalve
     # rule (user decision 2026-09-29, C-6a): a shallow depth range says nothing
@@ -165,8 +166,11 @@ TRAIT_VOCAB <- local({
         list(match = list(phylum = "^Arthropoda$", class = "Copepoda"), code = "MB5"),
         list(match = list(phylum = "^Arthropoda$", class = "Malacostraca"), code = "MB4"),
         # Cnidaria by class (F38): medusae drift, polyps are sessile. Other or
-        # unknown Cnidaria get no taxon code.
-        list(match = list(phylum = "^Cnidaria$", class = "^(Scyphozoa|Cubozoa)$"), code = "MB2"),
+        # unknown Cnidaria get no taxon code. Scyphozoan and cubozoan medusae
+        # beat any text (#21): the ontology calls Aurelia a "swimmer", which
+        # made it an obligate swimmer (MB5) instead of a drifter.
+        list(match = list(phylum = "^Cnidaria$", class = "^(Scyphozoa|Cubozoa)$"), code = "MB2",
+             override_text = TRUE),
         list(match = list(phylum = "^Ctenophora$"), code = "MB2"),
         list(match = list(phylum = "^Cnidaria$", class = "^Hydrozoa$"), text = "medusa|pelagic", code = "MB2"),
         list(match = list(phylum = "^Cnidaria$", class = "^(Anthozoa|Staurozoa|Hydrozoa)$"), code = "MB1"),
@@ -217,6 +221,14 @@ TRAIT_VOCAB <- local({
              code = "PR7", flag = "echinoderms_calcium_plates", override_text = TRUE),
         list(match = list(phylum = "^Echinodermata$", class = "^Holothuroidea$"),
              code = "PR1", flag = "echinoderms_calcium_plates", override_text = TRUE),
+        # EMODnet/Btrait says "Exoskeleton" for any hard outer covering, mollusc
+        # shells included, which matched PR4 (thin exoskeleton, copepods) for
+        # Mytilus, Macoma and 150 more (#21). Only with that text, so a soft
+        # or shell-less mollusc keeps its own text; cephalopods excluded.
+        list(match = list(phylum = "^Mollusca$",
+                          class = "^(Bivalvia|Gastropoda|Polyplacophora|Scaphopoda|Monoplacophora)$"),
+             text = "exoskeleton", code = "PR6",
+             flag = c("bivalves_hard_shell", "gastropods_hard_shell"), override_text = TRUE),
         list(match = list(phylum = "^Mollusca$", class = "^Bivalvia$"), code = "PR6", flag = "bivalves_hard_shell"),
         list(match = list(phylum = "^Mollusca$", class = "^Gastropoda$"), code = "PR6",
              flag = "gastropods_hard_shell"),
