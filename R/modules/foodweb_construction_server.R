@@ -27,7 +27,9 @@ foodweb_construction_server <- function(input, output, session, shared_data) {
         MS = c("MS5", "MS3", "MS2", "MS1", "MS3"),
         FS = c("FS1", "FS1", "FS6", "FS0", "FS6"),
         MB = c("MB5", "MB5", "MB4", "MB2", "MB1"),
-        EP = c("EP4", "EP4", "EP3", "EP4", "EP2"),
+        # Vocabulary v2 EP codes (EcoNeTool #50): fish and plankton pelagic,
+        # the filter feeder epibenthic.
+        EP = c("EP1", "EP1", "EP1", "EP1", "EP3"),
         PR = c("PR0", "PR0", "PR0", "PR0", "PR6"),
         stringsAsFactors = FALSE
       )
@@ -41,8 +43,10 @@ foodweb_construction_server <- function(input, output, session, shared_data) {
               "FS4", "FS6", "FS0", "FS0", "FS6"),
         MB = c("MB3", "MB3", "MB1", "MB1", "MB3",
               "MB4", "MB5", "MB2", "MB1", "MB1"),
-        EP = c("EP2", "EP2", "EP2", "EP2", "EP1",
-              "EP3", "EP4", "EP4", "EP2", "EP2"),
+        # Vocabulary v2 EP codes (EcoNeTool #50): plankton pelagic, the
+        # polychaete endobenthic, the rest epibenthic.
+        EP = c("EP3", "EP3", "EP3", "EP3", "EP4",
+              "EP3", "EP1", "EP1", "EP3", "EP3"),
         PR = c("PR7", "PR8", "PR6", "PR6", "PR0",
               "PR5", "PR0", "PR0", "PR0", "PR7"),
         stringsAsFactors = FALSE
@@ -394,7 +398,8 @@ foodweb_construction_server <- function(input, output, session, shared_data) {
         rv$prob_matrix <- construct_trait_foodweb(
           rv$trait_data,
           threshold = 0,
-          return_probs = TRUE
+          return_probs = TRUE,
+          extended_sizes = isTRUE(input$foodweb_extended_sizes)
         )
 
         incProgress(0.3, detail = "Creating adjacency matrix")
@@ -403,7 +408,8 @@ foodweb_construction_server <- function(input, output, session, shared_data) {
         rv$adjacency_matrix <- construct_trait_foodweb(
           rv$trait_data,
           threshold = input$foodweb_threshold,
-          return_probs = FALSE
+          return_probs = FALSE,
+          extended_sizes = isTRUE(input$foodweb_extended_sizes)
         )
 
         incProgress(0.2, detail = "Building network graph")
@@ -412,7 +418,8 @@ foodweb_construction_server <- function(input, output, session, shared_data) {
         rv$network_igraph <- trait_foodweb_to_igraph(
           rv$trait_data,
           threshold = input$foodweb_threshold,
-          include_probs = TRUE
+          include_probs = TRUE,
+          extended_sizes = isTRUE(input$foodweb_extended_sizes)
         )
 
         incProgress(0.2, detail = "Done")

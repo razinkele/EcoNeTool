@@ -120,6 +120,10 @@ plot(g,
 - **MS6:** Large (large fish, top predators)
 - **MS7:** Extra Large (marine mammals, large seabirds)
 
+By default every size class can be a consumer (MS1, MS2 and MS7 rows added in
+EcoNeTool #49). Untick "Tiny (MS1-MS2) and very large (MS7) species can be
+consumers" to reproduce the original rule, where only MS3-MS6 eat.
+
 ### Foraging Strategy (FS)
 - **FS0:** None (primary producers)
 - **FS1:** Predator (active hunting)
@@ -136,10 +140,13 @@ plot(g,
 - **MB5:** Obligate swimmer (continuously swimming)
 
 ### Environmental Position (EP)
-- **EP1:** Infaunal (within sediment)
-- **EP2:** Epibenthic (on seafloor surface)
-- **EP3:** Benthopelagic (near-bottom water column)
-- **EP4:** Pelagic (open water column)
+Trait vocabulary v2 (the files were recoded from an older, reversed EP scheme in
+EcoNeTool #50):
+
+- **EP1:** Pelagic (open water column)
+- **EP2:** Benthopelagic (near the bottom, swims in the water column)
+- **EP3:** Epibenthic (on the sediment or rock surface)
+- **EP4:** Endobenthic / Infaunal (within the sediment)
 
 ### Protection (PR)
 - **PR0:** None (soft-bodied, no protection)
@@ -160,8 +167,8 @@ Download the template CSV from the app or create a file with this structure:
 
 ```csv
 species,MS,FS,MB,EP,PR
-My_species_1,MS3,FS1,MB5,EP4,PR0
-My_species_2,MS2,FS6,MB2,EP4,PR0
+My_species_1,MS3,FS1,MB5,EP1,PR0
+My_species_2,MS2,FS6,MB2,EP1,PR0
 ```
 
 ### Guidelines
@@ -200,7 +207,7 @@ A: Adjust the probability threshold. Lower threshold (0.05) = more links, higher
 A: Verify the foraging strategy code. FS0 cannot consume (primary producers only).
 
 **Q: Species is not being consumed**
-A: Check if it's MS7 (excluded as prey). Also check if protection level is too high relative to size.
+A: Check if it's MS7 (never prey; with the default extended size rule it can still be a consumer, EcoNeTool #49). Also check if protection level is too high relative to size.
 
 **Q: Validation errors**
 A: Ensure trait codes are exactly as specified (case-sensitive). Use the trait reference tables.
@@ -223,8 +230,8 @@ You can modify these examples to create custom scenarios:
 
 ### Size Structure Experiment
 ```csv
-Cod_juvenile,MS4,FS1,MB5,EP3,PR0
-Cod_adult,MS6,FS1,MB5,EP3,PR0
+Cod_juvenile,MS4,FS1,MB5,EP2,PR0
+Cod_adult,MS6,FS1,MB5,EP2,PR0
 ```
 Compare networks with/without ontogenetic diet shifts.
 

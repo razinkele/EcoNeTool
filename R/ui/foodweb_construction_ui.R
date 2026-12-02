@@ -322,6 +322,13 @@ foodweb_construction_ui <- function() {
               ),
               helpText("Higher = fewer interactions (more restrictive)"),
 
+              checkboxInput(
+                "foodweb_extended_sizes",
+                "Tiny (MS1-MS2) and very large (MS7) species can be consumers",
+                value = TRUE
+              ),
+              helpText("Untick to reproduce the original size rule, where only MS3-MS6 eat."),
+
               hr(),
 
               actionButton(
