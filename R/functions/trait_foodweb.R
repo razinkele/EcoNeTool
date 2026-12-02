@@ -23,6 +23,36 @@ MS_MS <- matrix(
   )
 )
 
+#' Extended size table (EcoNeTool #49): MS1, MS2 and MS7 can also be
+#' consumers. MS_MS's four consumer rows follow one diagonal band; extending it
+#' gives tiny consumers (zooplankton, protozoa) small prey and lets MS7 (seals,
+#' large predators) eat. MS7 is still never prey. Used when `extended_sizes` is
+#' TRUE (the default, option `econetool.foodweb.extended_sizes`); FALSE gives
+#' the original MS3-MS6-only output.
+MS_MS_EXTENDED <- matrix(
+  c(
+    0.50, 0.05, 0.05, 0.05, 0.05, 0.05,  # MS1 (XS consumer)
+    0.80, 0.50, 0.05, 0.05, 0.05, 0.05,  # MS2 (S consumer)
+    0.95, 0.80, 0.50, 0.05, 0.05, 0.05,  # MS3 (SM consumer)
+    0.80, 0.95, 0.80, 0.50, 0.05, 0.05,  # MS4 (M consumer)
+    0.50, 0.80, 0.95, 0.80, 0.50, 0.05,  # MS5 (ML consumer)
+    0.20, 0.50, 0.80, 0.95, 0.80, 0.50,  # MS6 (L consumer)
+    0.20, 0.20, 0.50, 0.80, 0.95, 0.80   # MS7 (XL consumer)
+  ),
+  nrow = 7, byrow = TRUE,
+  dimnames = list(
+    Consumer_MS = paste0("MS", 1:7),
+    Resource_MS = c("MS1", "MS2", "MS3", "MS4", "MS5", "MS6")
+  )
+)
+
+#' The size table in use: MS_MS_EXTENDED when `extended_sizes`, else MS_MS.
+#' @param extended_sizes Logical; defaults to option
+#'   `econetool.foodweb.extended_sizes` (TRUE when unset).
+size_matrix <- function(extended_sizes = getOption("econetool.foodweb.extended_sizes", TRUE)) {
+  if (isTRUE(extended_sizes)) MS_MS_EXTENDED else MS_MS
+}
+
 #' Foraging strategy × Prey size interaction probabilities
 #' Consumer foraging strategy (rows) × Resource size (columns)
 #' FS0 (Primary producer) excluded from consumers
@@ -124,12 +154,16 @@ TRAIT_DEFINITIONS <- trait_definitions()
 #'
 #' @param consumer_traits Named vector of consumer traits (MS, FS, MB, EP)
 #' @param resource_traits Named vector of resource traits (MS, MB, EP, PR)
+#' @param extended_sizes If TRUE (default), MS1, MS2 and MS7 can be consumers
+#'   (MS_MS_EXTENDED, EcoNeTool #49); FALSE keeps the original MS3-MS6 rule.
 #' @return Numeric probability [0, 1] or NA if interaction impossible
 #' @examples
 #' consumer <- c(MS = "MS4", FS = "FS1", MB = "MB5", EP = "EP4")
 #' resource <- c(MS = "MS2", MB = "MB2", EP = "EP4", PR = "PR0")
 #' calc_interaction_probability(consumer, resource)
-calc_interaction_probability <- function(consumer_traits, resource_traits) {
+calc_interaction_probability <- function(consumer_traits, resource_traits,
+                                         extended_sizes = getOption("econetool.foodweb.extended_sizes", TRUE)) {
+  ms_ms <- size_matrix(extended_sizes)
 
   # Validate required traits
   required_consumer <- c("MS", "FS", "MB", "EP")
@@ -157,8 +191,9 @@ calc_interaction_probability <- function(consumer_traits, resource_traits) {
   # 1. MS7 (XL) excluded as prey
   if (r_MS == "MS7") return(0)
 
-  # 2. Only MS3-MS6 can be predators (have size-based predation)
-  if (!c_MS %in% c("MS3", "MS4", "MS5", "MS6")) return(0)
+  # 2. Only sizes with a row in the size table can be predators: MS3-MS6, or
+  #    MS1-MS7 with extended_sizes (EcoNeTool #49).
+  if (!c_MS %in% rownames(ms_ms)) return(0)
 
   # 3. Only FS0 (Primary producer) excluded as consumer
   if (c_FS == "FS0") return(0)  # Only primary producers excluded (FS0)
@@ -170,8 +205,8 @@ calc_interaction_probability <- function(consumer_traits, resource_traits) {
   probs <- numeric()
 
   # 1. Size-based predation (MS × MS)
-  if (c_MS %in% rownames(MS_MS) && r_MS %in% colnames(MS_MS)) {
-    probs <- c(probs, MS_MS[c_MS, r_MS])
+  if (c_MS %in% rownames(ms_ms) && r_MS %in% colnames(ms_ms)) {
+    probs <- c(probs, ms_ms[c_MS, r_MS])
   } else {
     return(0)  # Invalid size combination
   }
@@ -217,9 +252,11 @@ calc_interaction_probability <- function(consumer_traits, resource_traits) {
 #'   0.05, the matrices' "implausible" floor, so floor-valued pairs are not
 #'   linked).
 #' @param return_probs If TRUE, return probability matrix instead of binary adjacency
+#' @param extended_sizes Passed to calc_interaction_probability() (EcoNeTool #49).
 #' @return Adjacency matrix (rows = consumers, columns = resources)
 #' @export
-construct_trait_foodweb <- function(species_data, threshold = 0.05, return_probs = FALSE) {
+construct_trait_foodweb <- function(species_data, threshold = 0.05, return_probs = FALSE,
+                                    extended_sizes = getOption("econetool.foodweb.extended_sizes", TRUE)) {
 
   # Validate input
   required_cols <- c("species", "MS", "FS", "MB", "EP", "PR")
@@ -292,7 +329,8 @@ construct_trait_foodweb <- function(species_data, threshold = 0.05, return_probs
 
       # Calculate probability
       prob <- tryCatch(
-        calc_interaction_probability(consumer_traits, resource_traits),
+        calc_interaction_probability(consumer_traits, resource_traits,
+                                     extended_sizes = extended_sizes),
         error = function(e) {
           # swallow-ok: counted; one aggregate warning() is emitted after the loop
           n_errors <<- n_errors + 1L
@@ -341,16 +379,19 @@ trait_adjacency_for_export <- function(adj) {
 #' @param species_data Data frame with trait information
 #' @param threshold Minimum probability threshold (default 0.05)
 #' @param include_probs Include edge weights as probabilities
+#' @param extended_sizes Passed to construct_trait_foodweb() (EcoNeTool #49).
 #' @return igraph object
 #' @export
-trait_foodweb_to_igraph <- function(species_data, threshold = 0.05, include_probs = TRUE) {
+trait_foodweb_to_igraph <- function(species_data, threshold = 0.05, include_probs = TRUE,
+                                    extended_sizes = getOption("econetool.foodweb.extended_sizes", TRUE)) {
 
   if (!requireNamespace("igraph", quietly = TRUE)) {
     stop("Package 'igraph' is required for this function")
   }
 
   # Get probability matrix
-  prob_matrix <- construct_trait_foodweb(species_data, threshold = 0, return_probs = TRUE)
+  prob_matrix <- construct_trait_foodweb(species_data, threshold = 0, return_probs = TRUE,
+                                         extended_sizes = extended_sizes)
 
   # Create edge list from probabilities above threshold.
   # prob_matrix is [consumer, resource]; the graph follows the app-wide edge

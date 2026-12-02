@@ -13,16 +13,16 @@ Determines predator-prey size relationships.
 
 | Code | Description | Role |
 |------|-------------|------|
-| MS1 | Extra Small (XS) | Prey only |
-| MS2 | Small (S) | Prey only |
+| MS1 | Extra Small (XS) | Predator & Prey (prey only with the original size rule) |
+| MS2 | Small (S) | Predator & Prey (prey only with the original size rule) |
 | MS3 | Small-Medium (SM) | Predator & Prey |
 | MS4 | Medium (M) | Predator & Prey |
 | MS5 | Medium-Large (ML) | Predator & Prey |
 | MS6 | Large (L) | Predator & Prey |
-| MS7 | Extra Large (XL) | Predator only (rarely prey) |
+| MS7 | Extra Large (XL) | Predator only, never prey (neither role with the original size rule) |
 
 **Key Rules:**
-- Only MS3-MS6 can be active predators
+- Every size class can be a predator (MS1-MS7) with the default extended size rule (EcoNeTool #49); untick "Tiny (MS1-MS2) and very large (MS7) species can be consumers" for the original rule, where only MS3-MS6 eat
 - MS7 organisms are excluded as prey (too large)
 - Smaller predators preferentially consume smaller prey
 
@@ -66,14 +66,14 @@ Vertical/spatial habitat affecting encounter probability.
 
 | Code | Description | Habitat |
 |------|-------------|---------|
-| EP1 | Infaunal | Within sediment |
-| EP2 | Epibenthic | On seafloor surface |
-| EP3 | Benthopelagic | Near-bottom water column |
-| EP4 | Pelagic | Open water column |
+| EP1 | Pelagic | Open water column |
+| EP2 | Benthopelagic | Near the bottom, swims in the water column |
+| EP3 | Epibenthic | On the sediment or rock surface |
+| EP4 | Endobenthic / Infaunal | Within the sediment |
 
 **Key Rules:**
 - Spatial overlap increases interaction probability
-- Pelagic predators (EP4) prefer pelagic prey
+- Pelagic predators (EP1) prefer small pelagic prey
 - Epibenthic consumers can access multiple prey types
 
 ### 5. Protection (PR)
@@ -102,12 +102,18 @@ The module uses five probability matrices to calculate interaction likelihood:
 ```
 Consumer ↓ | MS1   MS2   MS3   MS4   MS5   MS6
 -------------------------------------------------
+MS1 (XS)   | 0.50  0.05  0.05  0.05  0.05  0.05   (extended rule only)
+MS2 (S)    | 0.80  0.50  0.05  0.05  0.05  0.05   (extended rule only)
 MS3 (SM)   | 0.95  0.80  0.50  0.05  0.05  0.05
 MS4 (M)    | 0.80  0.95  0.80  0.50  0.05  0.05
 MS5 (ML)   | 0.50  0.80  0.95  0.80  0.50  0.05
 MS6 (L)    | 0.20  0.50  0.80  0.95  0.80  0.50
+MS7 (XL)   | 0.20  0.20  0.50  0.80  0.95  0.80   (extended rule only)
 ```
-**Pattern:** Predators prefer prey 1-2 size classes smaller.
+**Pattern:** Predators prefer prey 1-2 size classes smaller. The MS1, MS2 and MS7
+rows (`MS_MS_EXTENDED`, EcoNeTool #49) are used by default; the original rule
+(`MS_MS`, MS3-MS6 only) is one checkbox away, or
+`options(econetool.foodweb.extended_sizes = FALSE)` in R.
 
 ### 2. FS × MS (Foraging Strategy × Resource Size)
 ```
@@ -135,12 +141,12 @@ MB5 (Obl. swim)  | 0.20  0.50  0.95  0.95  0.95
 
 ### 4. EP × MS (Environmental Position × Resource Size)
 ```
-Consumer ↓        | MS2   MS3   MS4   MS5
--------------------------------------------
-EP1 (Infaunal)    | 0.05  0.50  0.80  0.05
-EP2 (Epibenthic)  | 0.50  0.80  0.95  0.80
-EP3 (Benthopelag) | 0.80  0.95  0.80  0.50
-EP4 (Pelagic)     | 0.95  0.80  0.50  0.05
+Consumer ↓          | MS1   MS2   MS3   MS4   MS5   MS6
+-------------------------------------------------------
+EP1 (Pelagic)       | 0.95  0.95  0.80  0.50  0.05  0.05
+EP2 (Benthopelagic) | 0.80  0.80  0.95  0.80  0.50  0.50
+EP3 (Epibenthic)    | 0.50  0.50  0.80  0.95  0.80  0.80
+EP4 (Endobenthic)   | 0.05  0.05  0.50  0.80  0.05  0.05
 ```
 **Pattern:** Position affects accessible prey sizes.
 
@@ -175,11 +181,11 @@ Create a CSV file with the following columns:
 
 ```csv
 species,MS,FS,MB,EP,PR
-Predatory_fish,MS5,FS1,MB5,EP4,PR0
-Small_fish,MS3,FS1,MB5,EP4,PR0
-Zooplankton,MS2,FS6,MB4,EP3,PR0
-Phytoplankton,MS1,FS0,MB2,EP4,PR0
-Benthic_filter_feeder,MS3,FS6,MB1,EP2,PR6
+Predatory_fish,MS5,FS1,MB5,EP1,PR0
+Small_fish,MS3,FS1,MB5,EP1,PR0
+Zooplankton,MS2,FS6,MB4,EP1,PR0
+Phytoplankton,MS1,FS0,MB2,EP1,PR0
+Benthic_filter_feeder,MS3,FS6,MB1,EP3,PR6
 ```
 
 ### Workflow
@@ -310,7 +316,7 @@ To modify the trait-matching rules, edit the matrices in `R/functions/trait_food
 
 ```r
 # Example: Increase predation on large prey
-MS_MS["MS6", "MS6"] <- 0.80  # Default: 0.50
+MS_MS_EXTENDED["MS6", "MS6"] <- 0.80  # Default: 0.50 (MS_MS for the original rule)
 ```
 
 ## References
@@ -325,7 +331,7 @@ This trait-based approach is based on:
 ## Troubleshooting
 
 **Problem:** No interactions are created
-**Solution:** Check that you have consumers (MS3-MS6 with FS1/2/4/5/6) and prey (MS1-MS6 with FS0 or as other consumers)
+**Solution:** Check that you have consumers (FS1/2/4/5/6; MS3-MS6 only if the extended size rule is off) and prey (MS1-MS6 with FS0 or as other consumers)
 
 **Problem:** Too many/too few interactions
 **Solution:** Adjust the probability threshold or review trait assignments

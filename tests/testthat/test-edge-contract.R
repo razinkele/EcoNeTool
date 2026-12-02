@@ -169,7 +169,7 @@ test_that("trait food webs are exported prey -> predator (N3)", {
     MS = c("MS5", "MS3", "MS2", "MS1", "MS3"),
     FS = c("FS1", "FS1", "FS6", "FS0", "FS6"),
     MB = c("MB5", "MB5", "MB4", "MB2", "MB1"),
-    EP = c("EP4", "EP4", "EP3", "EP4", "EP2"),
+    EP = c("EP1", "EP1", "EP1", "EP1", "EP3"),
     PR = c("PR0", "PR0", "PR0", "PR0", "PR6"),
     stringsAsFactors = FALSE
   )
@@ -190,7 +190,7 @@ trait_simple_example <- function() {
     MS = c("MS5", "MS3", "MS2", "MS1", "MS3"),
     FS = c("FS1", "FS1", "FS6", "FS0", "FS6"),
     MB = c("MB5", "MB5", "MB4", "MB2", "MB1"),
-    EP = c("EP4", "EP4", "EP3", "EP4", "EP2"),
+    EP = c("EP1", "EP1", "EP1", "EP1", "EP3"),
     PR = c("PR0", "PR0", "PR0", "PR0", "PR6"),
     stringsAsFactors = FALSE
   )
