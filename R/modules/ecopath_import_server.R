@@ -130,8 +130,8 @@ ecopath_import_server <- function(input, output, session, net_reactive, info_rea
   # ECOPATH PARSER FUNCTION
   # ============================================================================
 
-  # NOTE: parse_ecopath_data() function is now defined in R/functions/ecopath_import.R
-  # It is automatically available through the source() call at the top of this file
+  # NOTE: parse_ecopath_data() is defined in R/functions/ecopath/ecopath_csv.R
+  # (sourced at startup through R/functions/ecopath/load_all.R)
 
   #' Parse ECOPATH native database file (.ewemdb, .mdb)
   #'
