@@ -24,6 +24,11 @@ on:
     # step below), so 04:00 looks like an ICES maintenance window.
     - cron: '30 6 * * *'
   workflow_dispatch:
+    inputs:
+      only_rpath:
+        description: 'Run only the Rpath job (skip the live-API suite)'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}
@@ -32,6 +37,7 @@ concurrency:
 jobs:
   live-tests:
     name: tests/testthat (RUN_LIVE_TESTS=true)
+    if: ${{ !inputs.only_rpath }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -149,4 +155,123 @@ jobs:
             reporter = "summary",
             stop_on_failure = TRUE
           )
+        shell: Rscript {0}
+
+  # Rpath is GitHub-only (not on CRAN or r-universe) and compiles Rcpp, so the
+  # default CI does not install it and every Rpath test skips there. This job
+  # installs it at the SHA the E1-E3 work was written against and runs the
+  # Rpath test files. Non-blocking: an upstream Rpath change must not fail
+  # the nightly run, but a red job here means the Rpath tab needs a look.
+  rpath-tests:
+    name: Rpath tests (Rpath @ 55fe84d)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up R
+        uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.4.1'
+          use-public-rspm: true
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libcurl4-openssl-dev \
+            libssl-dev \
+            libxml2-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libpng-dev \
+            libgdal-dev \
+            libgeos-dev \
+            libproj-dev \
+            libudunits2-dev
+
+      # Same as ci.yml testthat-offline: a new CRAN duckdb without a P3M
+      # binary compiles for over 45 minutes. Install the binary from a dated
+      # snapshot; setup-r-dependencies keeps it (upgrade: false).
+      - name: Install duckdb binary from a P3M snapshot
+        run: |
+          Rscript -e 'install.packages("duckdb", repos = sprintf("https://p3m.dev/cran/__linux__/%s/2026-09-28", system("lsb_release -cs", intern = TRUE)))'
+          Rscript -e 'cat("duckdb", as.character(packageVersion("duckdb")), "\n")'
+
+      # The live-tests list (the Rpath module builds DT / bs4Dash outputs and
+      # source_app_dependencies() needs the rest) plus Rpath's own imports.
+      - name: Install R dependencies
+        uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          packages: |
+            any::testthat
+            any::data.table
+            any::worrms
+            any::rfishbase
+            any::httr
+            any::jsonlite
+            any::igraph
+            any::dplyr
+            any::tidyr
+            any::readr
+            any::readxl
+            any::RCurl
+            any::XML
+            any::plyr
+            any::ape
+            any::icesVocab
+            any::icesDatras
+            any::randomForest
+            any::DBI
+            any::RSQLite
+            any::digest
+            any::openssl
+            any::shiny
+            any::withr
+            any::yaml
+            any::sf
+            any::visNetwork
+            any::fluxweb
+            any::R6
+            any::MASS
+            any::leaflet
+            any::DT
+            any::bs4Dash
+            any::shinyWidgets
+            any::shinyBS
+            any::future
+            any::future.apply
+            any::plotly
+            any::processx
+            any::htmltools
+            any::writexl
+            any::SHARK4R
+            any::remotes
+            any::Rcpp
+            any::ggplot2
+            any::ggrepel
+            any::janitor
+            any::xml2
+
+      # The public source archive needs no token (remotes::install_github fell
+      # back to a bundled PAT that GitHub rejected with HTTP 401).
+      - name: Install Rpath at the pinned SHA
+        run: |
+          curl -sSfL -o /tmp/rpath.tar.gz \
+            https://github.com/NOAA-EDAB/Rpath/archive/55fe84d6dc5fe50b9b45d9e931c07b23d0437fe5.tar.gz
+          R CMD INSTALL /tmp/rpath.tar.gz
+          Rscript -e 'cat("Rpath", as.character(packageVersion("Rpath")), "\n")'
+
+      - name: Run the Rpath test files
+        run: |
+          files <- c("test-rpath-params-schema.R", "test-rpath-ecosim.R",
+                     "test-rpath-server-edit-loop.R", "test-rpath-tl.R",
+                     "test-rpath-diagnostics.R")
+          res <- lapply(file.path("tests/testthat", files), testthat::test_file, reporter = "summary")
+          df <- do.call(rbind, lapply(res, as.data.frame))
+          cat("Failed:", sum(df$failed), " Errors:", sum(df$error), " Skipped:", sum(df$skipped), "\n")
+          if (sum(df$failed) > 0 || any(df$error)) quit(status = 1)
         shell: Rscript {0}

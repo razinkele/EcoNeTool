@@ -26,51 +26,18 @@ local({
   source(file.path(root, "R/modules/rpath_server.R"), local = FALSE)
 })
 
-# A minimal valid Rpath model (Phyto -> Zoo -> Fish, one detritus pool, one
-# fleet) that passes check.rpath.params() and balances. The EwE converter is
-# stubbed to return it: today's converter writes no detritus fate (F42, fixed
-# by E1), so a converted toy model is singular and cannot balance yet.
-mini_params <- function() {
-  p <- Rpath::create.rpath.params(group = c("Phyto", "Zoo", "Fish", "Detritus", "Fleet"),
-                                  type = c(1, 0, 0, 2, 3))
-  m <- p$model
-  data.table::set(m, j = "Biomass", value = c(10, 2, 0.5, 5, NA))
-  data.table::set(m, j = "PB", value = c(100, 20, 1, NA, NA))
-  data.table::set(m, j = "QB", value = c(NA, 60, 4, NA, NA))
-  data.table::set(m, j = "BioAcc", value = c(0, 0, 0, 0, NA))
-  data.table::set(m, j = "Unassim", value = c(0, 0.2, 0.2, 0, NA))
-  data.table::set(m, j = "Detritus", value = c(1, 1, 1, 0, 1))
-  data.table::set(m, j = "Fleet", value = c(0, 0, 0.05, 0, NA))
-  data.table::set(m, j = "Fleet.disc", value = c(0, 0, 0, 0, NA))
-  d <- p$diet
-  data.table::set(d, i = which(d$Group == "Phyto"), j = "Zoo", value = 1)
-  data.table::set(d, i = which(d$Group == "Zoo"), j = "Fish", value = 1)
-  p
-}
-
-# Convert and balance inside a testServer session, then run `code`.
-with_balanced_session <- function(code) {
-  code <- substitute(code)
-  real_convert <- get("convert_ecopath_to_rpath", envir = globalenv())
-  assign("convert_ecopath_to_rpath", function(ecopath_data, model_name = "") mini_params(), envir = globalenv())
-  on.exit(assign("convert_ecopath_to_rpath", real_convert, envir = globalenv()), add = TRUE)
-  testServer(rpathModuleServer, args = list(ecopath_import_reactive = reactive(list(stub = TRUE))), {
-    suppressWarnings(session$setInputs(model_name = "edit loop", btn_convert = 1))
-    suppressWarnings(session$setInputs(balance_model = TRUE, btn_run_ecopath = 1))
-    expect_false(is.null(rpath_values$ecopath_model))  # precondition: balanced
-    eval(code)
-  })
-}
+# The EwE converter is stubbed to return rpath_mini_params() (helper-rpath.R),
+# so these tests exercise the server loop independently of the converter.
 
 test_that("the group editor still renders after a balance", {
-  with_balanced_session({
+  with_balanced_rpath_session({
     expect_identical(rpath_values$status, "balanced")
     expect_no_error(output$group_params_table)
   })
 })
 
 test_that("Reset groups keeps a data.table and a second balance succeeds", {
-  with_balanced_session({
+  with_balanced_rpath_session({
     session$setInputs(btn_reset_groups = 1)
     expect_true(data.table::is.data.table(rpath_values$params$model))
     expect_null(rpath_values$ecopath_model)  # reset invalidates the old balance
@@ -81,7 +48,7 @@ test_that("Reset groups keeps a data.table and a second balance succeeds", {
 })
 
 test_that("a group cell edit after a balance clears every downstream result", {
-  with_balanced_session({
+  with_balanced_rpath_session({
     rpath_values$ecosim <- "stale"
     rpath_values$fishing_scenario <- "stale"
     rpath_values$mti <- "stale"
@@ -102,7 +69,7 @@ test_that("a group cell edit after a balance clears every downstream result", {
 })
 
 test_that("a rejected cell edit keeps the balanced model", {
-  with_balanced_session({
+  with_balanced_rpath_session({
     # EE = 7 is out of range, so the edit is rejected before any write.
     session$setInputs(group_params_table_cell_edit = list(row = 3, col = 5, value = "7"))
     expect_false(is.null(rpath_values$ecopath_model))
@@ -110,7 +77,7 @@ test_that("a rejected cell edit keeps the balanced model", {
 })
 
 test_that("a diet edit and a diet reset clear the balanced model", {
-  with_balanced_session({
+  with_balanced_rpath_session({
     diet <- as.data.frame(rpath_values$params$diet)
     fish_col <- which(names(diet) == "Fish") - 1  # DT columns are 0-indexed
     zoo_row <- which(diet$Group == "Zoo")
