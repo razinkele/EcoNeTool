@@ -161,17 +161,18 @@ trait_research_ui <- function() {
             "trait_research_databases",
             NULL,
             choices = c(
-              "WoRMS (taxonomy)" = "worms",
+              "WoRMS (taxonomy, always used)" = "worms",
               "FishBase (fish)" = "fishbase",
               "SeaLifeBase (inverts)" = "sealifebase",
               "BIOTIC (benthic)" = "biotic",
               "freshwaterecology" = "freshwater",
               "MAREDAT (zooplankton)" = "maredat",
               "PTDB (phytoplankton)" = "ptdb",
-              "AlgaeBase" = "algaebase",
-              "SHARK (Swedish)" = "shark"
+              "AlgaeBase" = "algaebase"
             ),
-            selected = c("worms", "fishbase", "sealifebase")
+            # All wired databases (F73). Unticking narrows the lookup and
+            # skips the offline DB and trait cache.
+            selected = TRAIT_RESEARCH_DATABASES
           )
         )
       ),
@@ -770,13 +771,14 @@ trait_research_ui <- function() {
         tags$li(tags$strong("freshwaterecology.info:"), " Freshwater species traits (API)"),
         tags$li(tags$strong("MAREDAT:"), " Zooplankton functional traits (local file)"),
         tags$li(tags$strong("PTDB:"), " Phytoplankton traits (local file)"),
-        tags$li(tags$strong("AlgaeBase:"), " Algae taxonomy via WoRMS"),
-        tags$li(tags$strong("SHARK:"), " Swedish Ocean Archives - occurrence and depth data")
+        tags$li(tags$strong("AlgaeBase:"), " Algae taxonomy via WoRMS")
       ),
 
       h4("Tips"),
       tags$ul(
-        tags$li("Always include WoRMS for accurate taxonomic classification"),
+        tags$li("WoRMS taxonomy is always used; its checkbox controls only the extra WoRMS attribute lookup"),
+        tags$li(paste("Unticking a database narrows the lookup: the offline database, the 30-day cache",
+                      "and phylogenetic gap-filling are then skipped")),
         tags$li("Use exact scientific names (e.g., 'Gadus morhua' not 'Atlantic cod')"),
         tags$li("Results are cached for 30 days to speed up repeated queries"),
         tags$li("Click 'Use in Food Web' to transfer trait data to the Food Web Construction module")
