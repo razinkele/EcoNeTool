@@ -73,12 +73,37 @@ setup_ecosim_scenario <- function(rpath_model, rpath_params, years = 50) {
   #' @return Rsim.scenario object. Rpath needs at least two year labels, so a
   #'   one-year scenario is built with two; attr "econetool_years" holds the
   #'   requested length and run_ecosim_simulation() runs only those years.
+  #'   Net migration folded into BioAcc by the converter is applied as
+  #'   ForcedMigrate (see apply_net_migration()).
   #' @export
   check_rpath_installed()
   years <- as.integer(years)
   if (length(years) != 1 || is.na(years) || years < 1) stop("years must be a positive whole number")
   scen <- Rpath::rsim.scenario(rpath_model, rpath_params, years = seq_len(max(years, 2L)))
+  scen <- apply_net_migration(scen, rpath_model, rpath_params)
   attr(scen, "econetool_years") <- years
+  scen
+}
+
+apply_net_migration <- function(scen, rpath_model, rpath_params) {
+  #' Net migration as Rsim migration forcing
+  #'
+  #' The converter folds EwE's net migration (Emigration - Immigration) into
+  #' BioAcc so Ecopath's EE matches EwE. BioAcc does not enter Ecosim, so the
+  #' flux is added back here as ForcedMigrate = NetMigration / B (per year,
+  #' every month), with B from the balanced model (it may be estimated). Rsim
+  #' migration is proportional to biomass, unlike EwE's constant-flux
+  #' immigration, so the two agree at t0 and diverge as biomass moves.
+  #' @keywords internal
+  net <- rpath_params$econetool_extras$NetMigration
+  if (is.null(net) || !any(net != 0, na.rm = TRUE)) return(scen)
+  groups <- rpath_params$econetool_extras$Group
+  b <- rpath_model$Biomass[match(groups, rpath_model$Group)]
+  moving <- !is.na(net) & net != 0
+  use <- moving & !is.na(b) & b > 0 & groups %in% colnames(scen$forcing$ForcedMigrate)
+  for (i in which(use)) scen$forcing$ForcedMigrate[, groups[i]] <- net[i] / b[i]
+  attr(scen, "econetool_migration") <- groups[use]
+  attr(scen, "econetool_migration_skipped") <- groups[moving & !use]  # no balanced biomass
   scen
 }
 

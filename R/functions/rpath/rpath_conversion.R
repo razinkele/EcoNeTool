@@ -136,6 +136,16 @@ build_rpath_diet_frame <- function(living_groups, diet) {
     }
   }
 
+  # EwE keeps a consumer's imported share of its diet in EcopathGroup.ImpVar,
+  # not in EcopathDietComp (diet + ImpVar = 1). Dropping it left those diets
+  # summing to < 1, so the predator was under-fed in Ecosim from year 1.
+  if ("ImpVar" %in% names(predator_groups)) {
+    imp_share <- .ewe_zero_missing(predator_groups$ImpVar)
+    imp_share[predator_groups$Type >= 1] <- 0  # producers have no diet
+    import_row <- which(diet_df$Group == "Import")
+    for (k in which(imp_share > 0)) diet_df[import_row, predator_groups$GroupName[k]] <- imp_share[k]
+  }
+
   # Rpath can't handle NA values in the diet matrix: no link = 0.
   for (col in setdiff(colnames(diet_df), "Group")) {
     diet_df[[col]][is.na(diet_df[[col]])] <- 0.0
@@ -467,6 +477,10 @@ convert_ecopath_to_rpath <- function(ecopath_data, model_name = "EcoNeTool Model
     ba <- clean_ecopath_missing(living_groups$BiomAccRate) * ewe_group_biomass(living_groups)
     data.table::set(model, j = "BioAcc", value = pad(ba))
   }
+  # rpath() solves with Ex = catch + BioAcc and only fills a missing BioAcc
+  # with 0 afterwards, so an NA silently gives EE = 0 for every group.
+  no_ba <- which(model$Type < 3 & is.na(model$BioAcc))
+  if (length(no_ba) > 0) data.table::set(model, i = no_ba, j = "BioAcc", value = 0)
   if ("Unassim" %in% names(living_groups)) {
     data.table::set(model, j = "Unassim", value = pad(clean_ecopath_missing(living_groups$Unassim)))
   }
@@ -491,18 +505,39 @@ convert_ecopath_to_rpath <- function(ecopath_data, model_name = "EcoNeTool Model
     n_discards = sum(fleet_table$discards > 0)
   )
 
-  # Catch / Immigration / Emigration have no Rpath column. Keep them for
-  # display only; extra list elements are ignored by rpath().
+  # Catch / Immigration / Emigration have no Rpath column; extra list
+  # elements are ignored by rpath() and survive data.table::copy().
+  #
+  # Net migration (Emigration - Immigration, t/km2/yr) enters EwE's Ecopath
+  # equation exactly where Rpath's BioAcc does (B*PB*EE = M2 + Y + E + BA), so
+  # it is folded into BioAcc: EE then matches EwE (Coastal immigration groups
+  # had EE up to 363 without it). BioAcc does not enter Ecosim, so
+  # setup_ecosim_scenario() adds the same flux back as ForcedMigrate =
+  # NetMigration / B, which keeps the t0 derivative equal to the real BioAcc.
+  # Rsim migration is proportional to B, EwE immigration is a constant flux,
+  # so the two diverge once biomass moves.
   extra_cols <- intersect(c("Catch", "Immigration", "Emigration"), names(living_groups))
-  if (length(extra_cols) > 0) {
+  if (length(extra_cols) > 0 || "EmigRate" %in% names(living_groups)) {
     extras <- data.frame(Group = living_groups$GroupName, stringsAsFactors = FALSE)
     for (col in extra_cols) extras[[col]] <- .ewe_zero_missing(living_groups[[col]])
+    emig <- if ("Emigration" %in% extra_cols) extras$Emigration else rep(0, nrow(extras))
+    if ("EmigRate" %in% names(living_groups)) {
+      # EmigRate is Emigration / B (like BiomAccRate); use it where only the rate is set
+      rate_only <- emig == 0 & .ewe_zero_missing(living_groups$EmigRate) != 0
+      emig[rate_only] <- (.ewe_zero_missing(living_groups$EmigRate) *
+                            ewe_group_biomass(living_groups))[rate_only]
+    }
+    immig <- if ("Immigration" %in% extra_cols) extras$Immigration else rep(0, nrow(extras))
+    net <- emig - immig
+    net[!is.finite(net) | living_groups$Type >= 2] <- 0  # detritus has no migration
+    extras$NetMigration <- net
     params$econetool_extras <- extras
-    moved <- intersect(c("Immigration", "Emigration"), extra_cols)
-    moved <- moved[vapply(moved, function(col) any(extras[[col]] != 0), logical(1))]
-    if (length(moved) > 0) {
-      warning(sprintf("[rpath] %s not represented in Rpath and not applied",
-                      paste(moved, collapse = " / ")), call. = FALSE)
+    if (any(net != 0)) {
+      idx <- match(extras$Group[net != 0], model$Group)
+      ba <- model$BioAcc[idx]
+      ba[is.na(ba)] <- 0
+      data.table::set(model, i = idx, j = "BioAcc", value = ba + net[net != 0])
+      params$model <- model
     }
   }
 
@@ -602,6 +637,12 @@ convert_ecopath_to_rpath <- function(ecopath_data, model_name = "EcoNeTool Model
       warning("Group '", group_name, "' has invalid EE: ", ee, " (must be 0-1)")
     }
   }
+
+  net_mig <- params$econetool_extras$NetMigration
+  attr(params, "migration_summary") <- list(
+    n_migration = if (is.null(net_mig)) 0L else sum(net_mig != 0),
+    n_import = sum(unlist(params$diet[params$diet$Group == "Import", -1, with = FALSE]) > 0, na.rm = TRUE)
+  )
 
   # Rpath's own schema check. Its warnings are kept on the object and
   # re-raised; hard failures are reported by the balance step.
