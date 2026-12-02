@@ -500,11 +500,58 @@ setup_ecosim_scenario_with_data <- function(rpath_model, rpath_params, ecosim_da
     }
   }
 
+  # CmCo is EwE's QBmax/QBo (handling time), Rpath's DD (default 1000), set per predator.
+  if (!is.null(groups) && "CmCo" %in% names(groups)) {
+    dd <- suppressWarnings(as.numeric(groups$CmCo))
+    nm <- name_of_ecopath_id(groups$EcopathGroupID)
+    use <- is_value(dd) & dd > 1 & usable_group(nm) & nm %in% link_pred
+    for (i in which(use)) {
+      scenario <- Rpath::adjust.scenario(scenario, "DD", group = "all", groupto = nm[i], value = dd[i])
+    }
+    if (any(use)) applied <- c(applied, sprintf("handling time QBmax/QBo (%d predators)", sum(use)))
+  }
+
+  # Pbmaxs is EwE's maximum relative P/B of a producer: P/B = Pbmax PBo / (1 + (Pbmax - 1) B/Bo).
+  # Rpath grows producers on their Outside link with the same factor VV / (VV - 1 + B/Bo),
+  # so Pbmaxs is that link's VV (both default to 2).
+  if (!is.null(groups) && "Pbmaxs" %in% names(groups)) {
+    pbm <- suppressWarnings(as.numeric(groups$Pbmaxs))
+    nm <- name_of_ecopath_id(groups$EcopathGroupID)
+    n_pp <- 0
+    for (i in which(is_value(pbm) & pbm > 1 & usable_group(nm))) {
+      link <- which(link_prey == "Outside" & link_pred == nm[i])
+      if (length(link) == 0) next  # not a producer
+      scenario$params$VV[link] <- pbm[i]  # link_prey/link_pred share the link vectors' indexing
+      n_pp <- n_pp + 1
+    }
+    if (n_pp > 0) applied <- c(applied, sprintf("maximum relative P/B (%d producers)", n_pp))
+  }
+
+  # Group settings Rpath fixes at one value: list the groups that differ from it.
+  implicit <- list(
+    FtimeMax = list(rpath = 2, what = "maximum relative feeding time"),
+    SwitchPower = list(rpath = 0, what = "prey switching power"),
+    MoPred = list(rpath = 0, what = "share of other mortality that follows feeding time"),
+    RiskTime = list(rpath = 0, what = "predator effect on feeding time"),
+    QmQo = list(rpath = 1, what = "density-dependent catchability Qmax/Qo")
+  )
+  for (field in intersect(names(implicit), names(groups))) {
+    v <- suppressWarnings(as.numeric(groups[[field]]))
+    off <- is_value(v) & abs(v - implicit[[field]]$rpath) > 1e-9
+    if (!any(off)) next
+    nm <- name_of_ecopath_id(groups$EcopathGroupID[off])
+    nm[is.na(nm)] <- paste("EcopathGroupID", groups$EcopathGroupID[off][is.na(nm)])
+    shown <- paste(head(sprintf("%s %s", nm, format(v[off], digits = 3, trim = TRUE)), 5), collapse = ", ")
+    not_applied <- c(not_applied, sprintf("%s (%s) for %d group(s): %s%s; Rpath always uses %s", field,
+                                          implicit[[field]]$what, sum(off), shown,
+                                          if (sum(off) > 5) ", ..." else "", implicit[[field]]$rpath))
+  }
+
   info <- for_scenario(ecosim_data$scenarios)
   fleets <- for_scenario(ecosim_data$scenario_fleets)
   unmapped <- list(
     StepSize = info$StepSize, SystemRecovery = info$SystemRecovery,
-    Pbmaxs = groups$Pbmaxs, FtimeMax = groups$FtimeMax, RecruitmentCV = groups$RecruitmentCV,
+    RecruitmentCV = groups$RecruitmentCV,
     RStockRatio = groups$RStockRatio,
     MaxEffort = fleets$MaxEffort, QuotaType = fleets$QuotaType, Epower = fleets$Epower
   )

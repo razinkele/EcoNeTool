@@ -155,6 +155,41 @@ test_that("an imported scenario applies vulnerabilities and FtimeAdjust and list
   expect_false(any(grepl("configured", deparse(setup_ecosim_scenario_with_data), fixed = TRUE)))
 })
 
+test_that("an imported scenario maps CmCo and Pbmaxs and lists group settings Rpath fixes", {
+  m <- reco_model()
+  prm <- reco_params()
+  groups <- data.frame(GroupID = 1:3, GroupName = c("Seals", "Phytoplankton", "Foragefish1"),
+                       stringsAsFactors = FALSE)
+  ecosim_data <- list(
+    scenarios = data.frame(ScenarioID = 1, ScenarioName = "S1"),
+    scenario_groups = data.frame(ScenarioID = 1, EcopathGroupID = 1:3, GroupID = 1:3,
+                                 CmCo = c(50, 1000, -9999), Pbmaxs = c(2, 3, 2), SwitchPower = c(2, 0, 0),
+                                 FtimeMax = c(2, 1, 2), MoPred = c(0, 0, 0.5), QmQo = 1, RiskTime = 0)
+  )
+  out <- setup_ecosim_scenario_with_data(m, prm, ecosim_data, scenario_id = 1, years = 3, group_data = groups)
+  base <- setup_ecosim_scenario(m, prm, years = 3)
+  sp <- out$scenario$params
+  pred <- sp$spname[sp$PreyTo + 1]
+  prey <- sp$spname[sp$PreyFrom + 1]
+
+  # CmCo (QBmax/QBo) is Rpath's handling-time DD on each of the predator's links
+  expect_true(all(sp$DD[pred == "Seals"] == 50))
+  expect_equal(sp$DD[pred != "Seals"], base$params$DD[pred != "Seals"])
+  expect_true("handling time QBmax/QBo (2 predators)" %in% out$applied)
+  # Pbmaxs (max relative P/B) is the VV of a producer's Outside link; non-producers are skipped
+  pp <- which(prey == "Outside" & pred == "Phytoplankton")
+  expect_equal(unname(sp$VV[pp]), 3)
+  expect_equal(sp$VV[-pp], base$params$VV[-pp])
+  expect_true("maximum relative P/B (1 producers)" %in% out$applied)
+
+  # Settings Rpath fixes are listed only for the groups that differ from Rpath's value
+  na <- out$not_applied
+  expect_true(any(grepl("^SwitchPower .* for 1 group\\(s\\): Seals 2; Rpath always uses 0$", na)))
+  expect_true(any(grepl("^FtimeMax .* for 1 group\\(s\\): Phytoplankton 1; Rpath always uses 2$", na)))
+  expect_true(any(grepl("^MoPred .* for 1 group\\(s\\): Foragefish1 0.5; Rpath always uses 0$", na)))
+  expect_false(any(grepl("QmQo|RiskTime|Pbmaxs|CmCo", na)))
+})
+
 test_that("sensitivity re-balances one parameter over a grid centred on the baseline", {
   prm <- reco_params()
   g <- prm$model[Type == 0 & !is.na(QB), Group][1]
