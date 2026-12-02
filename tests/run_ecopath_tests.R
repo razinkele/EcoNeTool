@@ -17,11 +17,7 @@ cat(strrep("=", 80), "\n\n")
 
 # Configuration
 TESTS_TO_RUN <- c(
-  "test_ecopath_import.R",           # Basic import functionality
-  "test_ecosim_import.R",            # ECOSIM scenario import
-  "test_ecopath_balancing.R",        # Balancing workflow with parameter fixes
-  "test_parameter_editors.R",        # Parameter editor validation
-  "test_ecopath_ecosim_workflow.R"   # End-to-end workflow
+  "test_ecopath_import.R"            # Basic import functionality
 )
 
 RESULTS_DIR <- "tests/test_results"

@@ -38,53 +38,27 @@ See [test_habitat_loading.R](test_habitat_loading.R) and [test_habitat_functions
 
 ## Directory Structure
 
-### `unit/`
-Unit tests for individual functions and components. These scripts test specific functionality in isolation.
-- `test_auxillary_comments.R`
-- `test_balance_na_fixes.R`
-- `test_complete_enhanced_features.R`
-- `test_ecopath_results_table.R`
-- `test_enhanced_import.R`
-- `test_final_balancing.R`
-- `test_producer_validation.R`
-- `test_results_highlighting.R`
-- `test_rpath_fixes.R`
-- `test_rpath_fixes_simple.R`
-- `test_rpath_frontend_improvements.R`
-- `test_rpath_refactoring.R`
-- `test_rpath_ui_improvements.R`
+### `testthat/`
+The maintained suite. CI runs it offline (`testthat (offline)`); the nightly workflow adds the live API
+tests (`RUN_LIVE_TESTS=true`) and the Rpath files (`test-rpath-*.R`, which need Rpath installed).
 
-### `validation/`
-Validation scripts that check data integrity and model requirements.
-- `check_circular_feeding_deep.R`
-- `check_diet_matrix_structure.R`
-- `check_rpath_requirements.R`
-- `check_tl_in_database.R`
-- `compare_model_structures.R`
+### `utils/`
+Hand-run diagnostic scripts for exploring EwE and Rpath data (not tests).
 
-### `debug/`
-Debugging and diagnostic scripts for troubleshooting issues.
-- `debug_rpath_structure.R`
-- `diagnose_trophic_levels.R`
-- `inspect_balanced_model.R`
-- `investigate_comments_tooltips.R`
-- `investigate_ewe_data.R`
+### `rpath_data/`
+Data used by the Rpath diagnostics.
 
-### `fixes/`
-Scripts that contain fixes and analyses for specific issues.
-- `analyze_files.R`
-- `fix_phytoplankton_ee.R`
+The old `unit/` and `validation/` scripts, and four of the five scripts in `run_ecopath_tests.R`, were
+removed: they sourced `R/functions/rpath_integration.R` and `R/functions/ecopath_import.R`, files that
+are not in the repository's history, so none of them could run. Their ground is covered by
+`testthat/test-rpath-*.R` and `testthat/test-import-attributes.R`.
 
 ## Running Tests
 
-To run all unit tests:
 ```r
-source("tests/unit/test_*.R")
-```
-
-To run specific validation checks:
-```r
-source("tests/validation/check_rpath_requirements.R")
+testthat::test_dir("tests/testthat")                         # maintained suite
+testthat::test_file("tests/testthat/test-rpath-ecosim.R")   # one file
+source("tests/run_ecopath_tests.R")                          # legacy EwE import script
 ```
 
 ## Future Improvements
