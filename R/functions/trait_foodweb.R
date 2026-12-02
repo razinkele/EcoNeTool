@@ -98,12 +98,16 @@ MB_MB <- matrix(
 #' Consumer environmental position (rows) × Resource size (columns)
 #' MS1 copies MS2 and MS6 copies MS5 (nearest-neighbour placeholders until
 #' calibrated, F70); before, both fell to a hard-coded 0.05 floor.
+#' EP4 (burrowers) feed mainly on small particles and small prey: MS1-MS2 at
+#' 0.80, falling with size. Before, MS1-MS2 sat at the 0.05 floor, so no
+#' burrowing filter or deposit feeder could eat plankton or detritus-sized prey
+#' (coastal example: Bacteria and Bivalve_small had no prey).
 EP_MS <- matrix(
   c(
     0.95, 0.95, 0.80, 0.50, 0.05, 0.05,  # EP1 Pelagic (high access to pelagic prey)
     0.80, 0.80, 0.95, 0.80, 0.50, 0.50,  # EP2 Benthopelagic
     0.50, 0.50, 0.80, 0.95, 0.80, 0.80,  # EP3 Epibenthic
-    0.05, 0.05, 0.50, 0.80, 0.05, 0.05   # EP4 Endobenthic/Infaunal
+    0.80, 0.80, 0.50, 0.20, 0.05, 0.05   # EP4 Endobenthic/Infaunal (small particles)
   ),
   nrow = 4, byrow = TRUE,
   dimnames = list(
