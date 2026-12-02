@@ -269,6 +269,42 @@ test_that("Coastal model EE 1: EcopathCatch reaches the Rpath fleet", {
   expect_true(all(m$EE[m$type < 2] <= 1 + 1e-6))
 })
 
+test_that("Coastal model EE 1 reproduces EwE's own Ecopath and Ecosim (fixtures/ewe)", {
+  # Reference: scripts/ewe/ewe_reference.ps1 run through EwE 6.7's EwECore on this model.
+  skip_on_ci()
+  skip_if_not(.Platform$OS.type == "windows", "RODBC import is Windows-only")
+  skip_if_not_installed("RODBC")
+  skip_if_not_installed("Rpath")
+  db <- app_path("examples/Coastal model EE 1.ewemdb")
+  skip_if_not(file.exists(db), "example database missing")
+  ref <- utils::read.csv(app_path("tests/testthat/fixtures/ewe/coastal_model_ee1.csv"), comment.char = "#",
+                         stringsAsFactors = FALSE)
+  source(app_path("R/functions/ecopath/ecopath_windows.R"), local = FALSE)
+  imp <- suppressWarnings(suppressMessages(parse_ecopath_native_windows(db)))
+  params <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(imp)))
+  m <- suppressWarnings(suppressMessages(run_ecopath_balance(params)))
+  i <- match(ref$group, trimws(m$Group))
+  expect_false(anyNA(i))
+
+  # Ecopath: EwE reads the stored Biomass as model-area biomass (Polychaetes 4.85,
+  # 48.5 in its 0.1 habitat), so B and EE match for all 40 living groups
+  expect_equal(ref$biomass[ref$group == "Polychaetes"], 4.85)
+  expect_equal(ref$biomass_habitat[ref$group == "Polychaetes"], 48.5)
+  expect_equal(unname(m$Biomass[i]), ref$biomass, tolerance = 1e-5)
+  expect_equal(unname(m$EE[i]), ref$ee, tolerance = 1e-4)
+
+  # Ecosim, 100 years of scenario 1: with the stability-chosen RK4 step Rpath ends
+  # within 0.5% of EwE for every group (at Rpath's default 4 steps it explodes)
+  es <- imp$ecosim_scenarios
+  st <- suppressWarnings(setup_ecosim_scenario_with_data(m, params, es, es$scenarios$ScenarioID[1], years = 100,
+                                                         group_data = imp$group_data))
+  expect_gte(st$scenario$params$RK4_STEPS, 16L)
+  out <- run_ecosim_simulation(st$scenario, method = "RK4")
+  b <- out$out_Biomass
+  rp <- b[nrow(b), ref$group] / b[1, ref$group]
+  expect_lt(max(abs(log(rp / (ref$sim_end / ref$sim_start)))), 0.005)
+})
+
 test_that("rpath_fishing_fleets lists real fleets and hides DummyFleet", {
   skip_if_not_installed("Rpath")
   fished <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(schema_import())))

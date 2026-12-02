@@ -18,9 +18,12 @@
 #         (QB x (1 - Unassim) - PB), e.g. Polychaetes from B = 4.85, not 0.485;
 #       * x Area leaves 3 living groups with EE > 1 in the Coastal model and 38
 #         in the published MarMenor model; unscaled, both balance (0 groups).
-#   - Not yet confirmed in EwE itself: if EwE's Basic estimates show
-#     Polychaetes in the Coastal model at B = 0.485 (EE about 3.3), Area must
-#     be applied again.
+#   - Confirmed by EwE's own engine (EwE 6.7 EwECore, Ecopath run on the
+#     Coastal model; tests/testthat/fixtures/ewe/coastal_model_ee1.csv):
+#     Polychaetes BiomassAreaInput 48.5, Biomass 4.85, EE 0.361, i.e. the
+#     stored value is the model-area biomass and EwE derives the habitat-area
+#     value as Biomass / Area. The converted model matches EwE's B and EE for
+#     all 40 living groups.
 # ==============================================================================
 
 #' Model-area biomass of each EwE group

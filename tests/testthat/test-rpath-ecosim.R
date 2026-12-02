@@ -44,6 +44,60 @@ test_that("a run that stops early (crash_year > 0) is an error, not a result", {
   expect_error(run_ecosim_simulation(s, "AB"), "failed in year 2")
 })
 
+# E5: Rpath's RK4 takes a fixed RK4_STEPS steps per month (default 4). Stiff
+# imported models exploded at that step while crash_year stayed -1 (the
+# "Ecosim drift"); the step is now chosen from the Jacobian's spectral radius.
+
+test_that("setup picks a power-of-two RK4 step from the Jacobian and stores it", {
+  s <- setup_ecosim_scenario(reco_model(), reco_params(), years = 3)
+  e <- attr(s, "econetool_rk4_steps")
+  expect_true(is.finite(e$radius) && e$radius > 0)
+  expect_identical(s$params$RK4_STEPS, e$steps)
+  expect_true(e$steps >= 4L && e$steps <= 256L)
+  expect_equal(log2(e$steps) %% 1, 0)
+  expect_gte(e$steps, 1.5 * e$radius / (12 * 2.78))
+  expect_false(e$capped)
+})
+
+test_that("a stiffer scenario gets more RK4 steps, and the cap is reported", {
+  s <- setup_ecosim_scenario(reco_model(), reco_params(), years = 3)
+  base <- ecosim_stable_steps(s)
+  s$forcing$ForcedMigrate[, "Seals"] <- 500  # a 500/yr per-capita loss: an eigenvalue near -500
+  stiff <- ecosim_stable_steps(s)
+  expect_gt(stiff$radius, 400)
+  expect_gt(stiff$steps, base$steps)
+  expect_gte(stiff$steps, 1.5 * stiff$radius / (12 * 2.78))
+  capped <- ecosim_stable_steps(s, max_steps = 4L)
+  expect_identical(capped$steps, 4L)
+  expect_true(capped$capped)
+})
+
+test_that("an imported scenario re-estimates the RK4 step after vulnerabilities change", {
+  m <- reco_model()
+  p <- reco_params()
+  ecosim_data <- list(
+    scenarios = data.frame(ScenarioID = 1, ScenarioName = "S"),
+    scenario_forcing = data.frame(ScenarioID = 1, PreyID = 1, PredID = 2, vulnerability = 1000)
+  )
+  group_data <- data.frame(GroupID = seq_along(m$Group), GroupName = m$Group)
+  st <- suppressWarnings(setup_ecosim_scenario_with_data(m, p, ecosim_data, 1, years = 3, group_data = group_data))
+  expect_identical(st$scenario$params$RK4_STEPS, attr(st$scenario, "econetool_rk4_steps")$steps)
+})
+
+test_that("a run that explodes to Rpath's biomass clamp is an error naming the groups", {
+  s <- setup_ecosim_scenario(reco_model(), reco_params(), years = 3)
+  ref <- s$params$B_BaseRef
+  b <- matrix(rep(ref, each = 36), nrow = 36, dimnames = list(NULL, names(ref)))
+  b[14:36, "Seals"] <- ref["Seals"] * 1e15
+  local_mocked_bindings(rsim.run = function(...) {
+    list(crash_year = -1, out_Biomass = b, annual_Biomass = b[c(12, 24, 36), ])
+  }, .package = "Rpath")
+  expect_error(run_ecosim_simulation(s, "RK4"), "Seals exploded to Rpath's biomass limit in year 2")
+  expect_error(run_ecosim_simulation(s, "AB"), "Use RK4")
+  b[14:36, "Seals"] <- ref["Seals"] * 1e-15  # collapse to the floor can be real (extinction): not an error
+  expect_no_error(run_ecosim_simulation(s, "RK4"))
+})
+
 test_that("ecosim_long reshapes annual output without the Outside column", {
   r <- run_ecosim_simulation(setup_ecosim_scenario(reco_model(), reco_params(), years = 3), "AB")
   b <- ecosim_long(r, "biomass")
@@ -170,6 +224,10 @@ test_that("server: Run Simulation succeeds for RK4 and AB and redraws the plot",
       expect_false(is.null(rpath_values$ecosim), label = m)
       expect_identical(rpath_values$ecosim_meta$method, m)
       expect_equal(nrow(rpath_values$ecosim$annual_Biomass), 3)
+      if (m == "RK4") {
+        expect_match(as.character(output$ecosim_status$html), "steps per month, chosen for numerical stability",
+                     fixed = TRUE)
+      }
     }
     session$setInputs(selected_groups = c("Zoo", "Fish"), plot_type = "relative", show_legend = FALSE,
                       btn_update_plot = 1)
