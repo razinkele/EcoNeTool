@@ -225,3 +225,19 @@ test_that("server: an edit after a balance keeps dynamic runs off the edited par
     expect_null(rpath_values$ecosim)  # must re-balance first
   })
 })
+
+test_that("server: Ecosim warns when the balanced model has living groups with EE > 1", {
+  load_rpath_server()
+  with_balanced_rpath_session({
+    session$setInputs(sim_years = 2, sim_method = "AB", btn_run_ecosim = 1)
+    expect_length(rpath_values$ecosim_meta$ee_over_1, 0)
+    expect_false(grepl("EE > 1", as.character(output$ecosim_status$html), fixed = TRUE))
+
+    bal <- rpath_values$ecopath_model
+    bal$EE[bal$Group == "Zoo"] <- 1.5  # negative other mortality in Ecosim
+    rpath_values$ecopath_model <- bal
+    session$setInputs(btn_run_ecosim = 2)
+    expect_identical(rpath_values$ecosim_meta$ee_over_1, "Zoo")
+    expect_match(as.character(output$ecosim_status$html), "1 living group(s) have EE &gt; 1", fixed = TRUE)
+  })
+})

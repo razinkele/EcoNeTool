@@ -14,7 +14,16 @@ local({
   source(file.path(root, "R/functions/ecopath/ecopath_group_biomass.R"), local = FALSE)
   source(file.path(root, "R/functions/rpath/rpath_conversion.R"), local = FALSE)
   source(file.path(root, "R/functions/rpath/rpath_balancing.R"), local = FALSE)
+  source(file.path(root, "R/functions/rpath/rpath_simulation.R"), local = FALSE)
 })
+
+# Rsim derivative at the first month, per unit biomass, by group
+t0_rate <- function(params) {
+  m <- suppressMessages(Rpath::rpath(params))
+  s <- setup_ecosim_scenario(m, params, years = 2)
+  d <- Rpath::rsim.deriv(s, sim.year = 1, sim.month = 1)
+  setNames(d$DerivT, d$Species)[m$Group] / setNames(m$Biomass, m$Group)
+}
 
 # Detritus first by GroupID, as in real EwE databases.
 schema_groups <- function() {
@@ -158,12 +167,59 @@ test_that("a balanced fished model carries the landings", {
   expect_equal(unname(landed["Zoo"]), 0)
 })
 
-test_that("Immigration/Emigration are kept for display only, with a warning", {
+# --- E4: net migration and diet import --------------------------------------
+
+test_that("net migration is folded into BioAcc so EE matches EwE", {
   skip_if_not_installed("Rpath")
   x <- schema_import()
-  x$group_data$Immigration <- c(0, 0, 0.1, 0)
-  expect_warning(params <- suppressMessages(convert_ecopath_to_rpath(x)), "Immigration")
-  expect_equal(params$econetool_extras$Immigration[params$econetool_extras$Group == "Zoo"], 0.1)
+  x$group_data$Immigration <- c(0, 0, 1, 0)    # Zoo: +1 t/km2/yr in
+  x$group_data$Emigration <- c(0, 0, 0.2, 0)   # Zoo: 0.2 out -> net migration -0.8
+  params <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(x)))
+  ex <- params$econetool_extras
+  expect_equal(ex$NetMigration[ex$Group == "Zoo"], -0.8)
+  expect_equal(params$model$BioAcc[params$model$Group == "Zoo"], -0.8)
+  # EE = (predation 0.5 * 4 + net migration -0.8) / (2 * 20); 0.05 without the fold
+  m <- suppressWarnings(suppressMessages(run_ecopath_balance(params)))
+  expect_equal(unname(m$EE[m$Group == "Zoo"]), (2 - 0.8) / 40)
+  expect_equal(attr(params, "migration_summary")$n_migration, 1)
+  expect_identical(data.table::copy(params)$econetool_extras$NetMigration, ex$NetMigration)
+
+  x$group_data$Emigration <- NULL               # EmigRate only: rate x biomass
+  x$group_data$EmigRate <- c(0, 0, 0.1, 0)
+  ex2 <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(x)))$econetool_extras
+  expect_equal(ex2$NetMigration[ex2$Group == "Zoo"], 0.1 * 2 - 1)
+})
+
+test_that("Ecosim gets the migration back as ForcedMigrate and starts at equilibrium", {
+  skip_if_not_installed("Rpath")
+  x <- schema_import()
+  x$group_data$Immigration <- c(0, 0, 1, 0)
+  params <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(x)))
+  m <- suppressMessages(Rpath::rpath(params))
+  s <- setup_ecosim_scenario(m, params, years = 1)
+  expect_true(all(s$forcing$ForcedMigrate[, "Zoo"] == -1 / 2))  # NetMigration / B, every month
+  expect_true(all(s$forcing$ForcedMigrate[, "Fish"] == 0))
+  expect_identical(attr(s, "econetool_migration"), "Zoo")
+  rate <- t0_rate(params)
+  expect_lt(max(abs(rate[c("Phyto", "Zoo", "Fish")])), 1e-6)  # derivative = real BioAcc = 0
+})
+
+test_that("a consumer's diet import share (EcopathGroup.ImpVar) reaches the Import row", {
+  skip_if_not_installed("Rpath")
+  x <- schema_import()
+  x$diet_data$Diet[x$diet_data$PredID == 4 & x$diet_data$PreyID == 3] <- 0.75
+  x$group_data$ImpVar <- c(0, 0.5, 0, 0.25)    # Phyto's value is ignored: producers have no diet
+  params <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(x)))
+  d <- params$diet
+  expect_equal(d$Fish[d$Group == "Import"], 0.25)
+  expect_equal(sum(d$Fish), 1)
+  expect_equal(sum(d$Phyto), 0)
+  expect_equal(attr(params, "migration_summary")$n_import, 1)
+  expect_lt(abs(t0_rate(params)[["Fish"]]), 1e-6)  # fed in full at t0
+
+  x$group_data$ImpVar <- NULL                   # without it Fish is under-fed from year 1
+  short <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(x)))
+  expect_lt(t0_rate(short)[["Fish"]], -0.01)
 })
 
 # --- Real EwE database (Windows, local only) ---------------------------------
@@ -184,6 +240,18 @@ test_that("Coastal model EE 1: EcopathCatch reaches the Rpath fleet", {
   expect_equal(sum(params$model$Fishery, na.rm = TRUE), sum(landing[landing > -9000]))
   fate <- params$model[params$model$Type < 2, "Detritus", with = FALSE][[1]]
   expect_true(all(abs(fate - 1) < 1e-9))
+
+  # E4: consumer diets (with the import share) sum to 1, the 17 immigration
+  # groups balance at EE <= 1 (up to 363 without the fold), and Ecosim starts
+  # at equilibrium (the cormorant lost 0.15 B/yr when its import was dropped)
+  consumers <- params$model$Group[params$model$Type == 0]
+  sums <- vapply(consumers, function(k) sum(params$diet[[k]]), numeric(1))
+  expect_true(all(abs(sums - 1) < 0.001))
+  migr <- params$econetool_extras$Group[params$econetool_extras$NetMigration != 0]
+  expect_length(migr, 17)
+  m <- suppressWarnings(suppressMessages(run_ecopath_balance(params)))
+  expect_true(all(m$EE[match(migr, m$Group)] <= 1 + 1e-6))
+  expect_lt(max(abs(t0_rate(params)[m$Group[m$type < 2]])), 0.001)
 })
 
 test_that("rpath_fishing_fleets lists real fleets and hides DummyFleet", {
@@ -216,6 +284,14 @@ test_that("the Rpath tab reports imported fleets, or that there is no fishing", 
   unfished <- run_status(schema_import(fleets = FALSE))
   expect_match(unfished$status, "No fleet data", fixed = TRUE)
   expect_match(unfished$selector, "No fishing fleets", fixed = TRUE)
+  expect_false(grepl("migration", unfished$status, fixed = TRUE))
+
+  migrating <- schema_import()
+  migrating$group_data$Immigration <- c(0, 0, 1, 0)
+  migrating$group_data$ImpVar <- c(0, 0, 0, 0.25)
+  st <- run_status(migrating)$status
+  expect_match(st, "Net migration of 1 group(s) is included in BioAcc", fixed = TRUE)
+  expect_match(st, "Diet import shares imported for 1 consumer(s)", fixed = TRUE)
 })
 
 test_that("BioAcc is EwE's absolute BiomAcc, not BiomAccRate", {

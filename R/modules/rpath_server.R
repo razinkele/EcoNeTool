@@ -1260,9 +1260,19 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         sprintf("Fleets: %s (%d landings / %d discards imported).",
                 paste(fs$fleets, collapse = ", "), fs$n_landings, fs$n_discards)
       }
+      ms <- attr(params, "migration_summary")
+      migration <- if (!is.null(ms) && ms$n_migration > 0) {
+        sprintf(paste("Net migration of %d group(s) is included in BioAcc (so EE matches EwE)",
+                      "and applied as migration forcing in Ecosim."), ms$n_migration)
+      }
+      imports <- if (!is.null(ms) && ms$n_import > 0) {
+        sprintf("Diet import shares imported for %d consumer(s).", ms$n_import)
+      }
       tags$div(
         tags$p(style = "color: green;", icon("check-circle"), tags$strong(" Conversion successful!")),
         tags$p(fishing),
+        if (!is.null(imports)) tags$p(imports),
+        if (!is.null(migration)) tags$p(migration),
         tags$p("Ready for mass balance modeling.")
       )
     })
@@ -1526,8 +1536,10 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         showNotification(sprintf("Running %d-year simulation (%s)...", years, method), type = "message")
         result <- run_ecosim_simulation(scenario, method = method)
         rpath_values$ecosim <- result
+        bal <- rpath_values$ecopath_model
+        ee_over_1 <- unname(bal$Group[bal$type < 2 & !is.na(bal$EE) & bal$EE > 1 + 1e-9])
         rpath_values$ecosim_meta <- list(years = years, method = method, scenario_name = scenario_name,
-                                         applied = applied, not_applied = not_applied)
+                                         applied = applied, not_applied = not_applied, ee_over_1 = ee_over_1)
         rpath_values$plot_trigger <- stats::runif(1)
 
         applied_txt <- if (length(applied) > 0) paste0(" Applied: ", paste(applied, collapse = "; "), ".") else ""
@@ -1553,6 +1565,13 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         if (length(meta$applied) > 0) tags$p(tags$strong("Applied: "), paste(meta$applied, collapse = "; ")),
         if (length(meta$not_applied) > 0) {
           tags$p(style = "color: #b45309;", tags$strong("Not applied: "), paste(meta$not_applied, collapse = "; "))
+        },
+        if (length(meta$ee_over_1) > 0) {
+          tags$p(style = "color: #b45309;", icon("exclamation-triangle"),
+                 sprintf(paste("%d living group(s) have EE > 1 in the balanced model (%s): their other mortality is",
+                               "negative, so they can grow without limit in Ecosim. Check them before trusting",
+                               "the trajectories."),
+                         length(meta$ee_over_1), paste(head(meta$ee_over_1, 5), collapse = ", ")))
         }
       )
     })
