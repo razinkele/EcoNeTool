@@ -18,25 +18,20 @@ local({
 # F52 - one biomass definition for the network and Rpath paths
 # ---------------------------------------------------------------------------
 
-test_that("ewe_group_biomass multiplies habitat-area biomass by Area (F52)", {
+test_that("ewe_group_biomass returns the stored Biomass; habitat Area is not applied (F52)", {
   groups <- data.frame(
-    GroupName = c("Filtrators", "Polychaetes", "Fish", "Unknown B", "No area"),
-    Biomass = c(14.26, 4.85, 0.5, -9999, 2),
-    Area = c(0.2, 0.1, 1, 1, -9999),
+    GroupName = c("Filtrators", "Polychaetes", "Fish", "Unknown B", "Negative"),
+    Biomass = c(14.26, 4.85, 0.5, -9999, -1),
+    Area = c(0.2, 0.1, 1, 1, 1),
     stringsAsFactors = FALSE
   )
-  expect_equal(ewe_group_biomass(groups), c(2.852, 0.485, 0.5, NA, 2))
+  expect_equal(ewe_group_biomass(groups), c(14.26, 4.85, 0.5, NA, NA))
 })
 
-test_that("ewe_group_biomass treats an absent Area column as 1", {
-  groups <- data.frame(GroupName = "A", Biomass = 3)
-  expect_equal(ewe_group_biomass(groups), 3)
-})
-
-test_that("ewe_group_biomass warns on a non-positive habitat area", {
-  groups <- data.frame(GroupName = "Zero", Biomass = 3, Area = 0)
-  expect_warning(b <- ewe_group_biomass(groups), "Zero")
-  expect_equal(b, 3)
+test_that("ewe_group_biomass reads a named biomass column and errors without one", {
+  groups <- data.frame(GroupName = "A", B = "3", stringsAsFactors = FALSE)
+  expect_equal(ewe_group_biomass(groups, biomass_col = "B"), 3)
+  expect_error(ewe_group_biomass(groups), "no 'Biomass' column")
 })
 
 read_example_groups <- function(file) {
@@ -59,8 +54,8 @@ test_that("ewe_group_biomass known answers on the Coastal model example (F52)", 
   g <- read_example_groups("Coastal model EE 1.ewemdb")
   b <- setNames(ewe_group_biomass(g), trimws(g$GroupName))
 
-  expect_equal(unname(b["Macrozoobenthos filtrators"]), 14.26 * 0.2, tolerance = 1e-6)
-  expect_equal(unname(b["Polychaetes"]), 4.85 * 0.1, tolerance = 1e-6)
+  expect_equal(unname(b["Macrozoobenthos filtrators"]), 14.26, tolerance = 1e-6)  # Area 0.2, not applied
+  expect_equal(unname(b["Polychaetes"]), 4.85, tolerance = 1e-6)  # Area 0.1, not applied
   expect_equal(unname(b["Phytoplankton"]), 5.199, tolerance = 1e-6)
   expect_true(is.na(b["Greater sand-eel (adult)"]))  # -9999: left for Ecopath to estimate
 })
@@ -79,6 +74,7 @@ test_that("both biomass paths call ewe_group_biomass (F52)", {
   expect_true(any(grepl("ewe_group_biomass(", server, fixed = TRUE)))
   expect_true(any(grepl("ewe_group_biomass(living_groups)", rpath, fixed = TRUE)))
   expect_false(any(grepl("biomass_values * area_proportions", server, fixed = TRUE)))
+  expect_false(any(grepl("area_col =", server, fixed = TRUE)))
 })
 
 # ---------------------------------------------------------------------------

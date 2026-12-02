@@ -198,13 +198,10 @@ ecopath_import_server <- function(input, output, session, net_reactive, info_rea
 
       # Extract data
       species_names <- as.character(group_table[[name_col]])
-      # Habitat area fraction column (EwE "Area"); ewe_group_biomass() turns
-      # biomass-in-habitat-area into total-area biomass, exactly as the Rpath
-      # conversion does.
-      area_col <- which(grepl("^area$|habitat.*prop|^habarea$|^habprop$", col_names))[1]
+      # Model-area biomass, defined once in ewe_group_biomass() (habitat Area is
+      # not applied), exactly as the Rpath conversion reads it.
       biomass_values <- if (!is.na(biomass_col)) {
-        ewe_group_biomass(group_table, biomass_col = col_names_orig[biomass_col],
-                          area_col = if (!is.na(area_col)) col_names_orig[area_col] else NULL)
+        ewe_group_biomass(group_table, biomass_col = col_names_orig[biomass_col])
       } else {
         rep(1, length(species_names))
       }
@@ -237,10 +234,6 @@ ecopath_import_server <- function(input, output, session, net_reactive, info_rea
 
       # Clean biomass values (default to 1 if missing)
       biomass_values <- clean_ecopath_value(biomass_values, 1, "Biomass")
-
-      if (!is.na(area_col)) {
-        message("  Biomass = Biomass in habitat area x ", col_names_orig[area_col], " (ewe_group_biomass)")
-      }
 
       # Clean P/B values (default to 0.5 if missing)
       pb_values <- clean_ecopath_value(pb_values, 0.5, "P/B")
