@@ -459,7 +459,7 @@ convert_ecopath_to_rpath <- function(ecopath_data, model_name = "EcoNeTool Model
   }
 
   # Biomass (B) - tons/km²
-  # Total-area biomass (Biomass in habitat area x Area); see ewe_group_biomass().
+  # Model-area biomass (habitat Area not applied); see ewe_group_biomass().
   data.table::set(model, j = "Biomass", value = pad(ewe_group_biomass(living_groups)))
   data.table::set(model, j = "PB", value = pad(clean_ecopath_missing(living_groups$ProdBiom)))
   data.table::set(model, j = "QB", value = pad(clean_ecopath_missing(living_groups$ConsBiom)))

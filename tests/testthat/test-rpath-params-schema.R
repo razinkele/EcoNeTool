@@ -263,6 +263,10 @@ test_that("Coastal model EE 1: EcopathCatch reaches the Rpath fleet", {
   m <- suppressWarnings(suppressMessages(run_ecopath_balance(params)))
   expect_true(all(m$EE[match(migr, m$Group)] <= 1 + 1e-6))
   expect_lt(max(abs(t0_rate(params)[m$Group[m$type < 2]])), 0.001)
+  # Habitat Area is not applied to Biomass: every living group, including the
+  # five Area < 1 benthos groups (EE up to 3.3 when x Area), balances at EE <= 1
+  expect_equal(unname(params$model$Biomass[params$model$Group == "Polychaetes"]), 4.85, tolerance = 1e-6)
+  expect_true(all(m$EE[m$type < 2] <= 1 + 1e-6))
 })
 
 test_that("rpath_fishing_fleets lists real fleets and hides DummyFleet", {
