@@ -368,13 +368,13 @@ load_version_info <- function() {
 
   # Default version info (fallback)
   version_info <- list(
-    VERSION = "1.8.0",
-    VERSION_NAME = "Rpath Dynamics",
+    VERSION = "1.8.1",
+    VERSION_NAME = "Import Balance",
     RELEASE_DATE = "2026-12-02",
     STATUS = "stable",
     MAJOR = 1,
     MINOR = 8,
-    PATCH = 0
+    PATCH = 1
   )
 
   # Try to read VERSION file

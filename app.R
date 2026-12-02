@@ -44,7 +44,7 @@ source("R/config/harmonization_config.R")  # Harmonization configuration for tra
 # validation_utils.R and admin_auth.R are sourced above, before R/config.R
 
 # =============================================================================
-# CURRENT VERSION: v1.8.0 (2026-12-02)
+# CURRENT VERSION: v1.8.1 (2026-12-02)
 # =============================================================================
 # LATEST: Local Databases Integration (v1.4.2)
 # - BVOL phytoplankton database: 3,846 species
