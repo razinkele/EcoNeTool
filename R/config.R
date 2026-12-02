@@ -368,13 +368,13 @@ load_version_info <- function() {
 
   # Default version info (fallback)
   version_info <- list(
-    VERSION = "1.7.11",
-    VERSION_NAME = "Trait Handoff",
-    RELEASE_DATE = "2026-12-01",
+    VERSION = "1.8.0",
+    VERSION_NAME = "Rpath Dynamics",
+    RELEASE_DATE = "2026-12-02",
     STATUS = "stable",
     MAJOR = 1,
-    MINOR = 7,
-    PATCH = 11
+    MINOR = 8,
+    PATCH = 0
   )
 
   # Try to read VERSION file
