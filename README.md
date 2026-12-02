@@ -265,7 +265,7 @@ If you use EcoNeTool in your research, please cite:
   title = {EcoNeTool: Marine Food Web Network Analysis Tool},
   author = {MARBEFES Project Team},
   year = {2025},
-  version = {1.7.11},
+  version = {1.8.0},
   institution = {Klaipėda University},
   url = {https://github.com/razinkele/EcoNeTool},
   note = {Interactive R Shiny application for marine food web analysis}
@@ -304,10 +304,10 @@ This project is dual-licensed:
 
 ## Version Information
 
-**Current Version**: 1.7.11
-**Last Updated**: 2026-12-01
+**Current Version**: 1.8.0
+**Last Updated**: 2026-12-02
 **Status**: Production Ready
 
-<!-- VERSION:1.7.11 -->
+<!-- VERSION:1.8.0 -->
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed version history.
