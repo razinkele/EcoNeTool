@@ -70,10 +70,16 @@ setup_ecosim_scenario <- function(rpath_model, rpath_params, years = 50) {
   #' @param rpath_model Balanced Rpath model (Rpath::rpath()).
   #' @param rpath_params The Rpath.params the model was balanced from.
   #' @param years Number of years to simulate.
-  #' @return Rsim.scenario object.
+  #' @return Rsim.scenario object. Rpath needs at least two year labels, so a
+  #'   one-year scenario is built with two; attr "econetool_years" holds the
+  #'   requested length and run_ecosim_simulation() runs only those years.
   #' @export
   check_rpath_installed()
-  Rpath::rsim.scenario(rpath_model, rpath_params, years = seq_len(years))
+  years <- as.integer(years)
+  if (length(years) != 1 || is.na(years) || years < 1) stop("years must be a positive whole number")
+  scen <- Rpath::rsim.scenario(rpath_model, rpath_params, years = seq_len(max(years, 2L)))
+  attr(scen, "econetool_years") <- years
+  scen
 }
 
 run_ecosim_simulation <- function(rsim_scenario, method = c("RK4", "AB"), years = NULL) {
@@ -81,13 +87,22 @@ run_ecosim_simulation <- function(rsim_scenario, method = c("RK4", "AB"), years 
   #'
   #' @param rsim_scenario Rsim.scenario from setup_ecosim_scenario().
   #' @param method Integration method, "RK4" or "AB".
-  #' @param years Years to run; defaults to every year of the scenario.
-  #' @return Rsim.output object.
+  #' @param years Years to run; defaults to the length the scenario was set up for.
+  #' @return Rsim.output object. Stops if the integration stopped early
+  #'   (Rpath returns a partial output with crash_year set instead of erroring).
   #' @export
   check_rpath_installed()
   method <- match.arg(method)
-  if (is.null(years)) years <- rownames(rsim_scenario$fishing$ForcedFRate)
-  Rpath::rsim.run(rsim_scenario, method = method, years = as.numeric(years))
+  if (is.null(years)) {
+    n <- attr(rsim_scenario, "econetool_years")
+    years <- if (is.null(n)) rownames(rsim_scenario$fishing$ForcedFRate) else seq_len(n)
+  }
+  out <- Rpath::rsim.run(rsim_scenario, method = method, years = as.numeric(years))
+  if (isTRUE(out$crash_year > 0)) {
+    stop(sprintf("Ecosim stopped early: the integration failed in year %s, so the results are incomplete",
+                 out$crash_year))
+  }
+  out
 }
 
 # ==============================================================================
@@ -101,14 +116,18 @@ run_sensitivity_analysis <- function(rpath_params, group, parameter = c("Biomass
   #' Scales one entered parameter of one group over
   #' seq(-range_pct, range_pct, length.out = steps) percent and re-balances
   #' with Rpath::rpath() at each step. A step whose rpath() call fails is
-  #' recorded as NA with balanced = FALSE (and a warning).
+  #' recorded as NA with balanced = FALSE (and a warning). A step that solves
+  #' but pushes a living group's EE above 1 when it was not above 1 at the
+  #' baseline is flagged in `infeasible`: Rpath returns such a solution without
+  #' an error, but it is not mass-balanced. Groups already above 1 at the
+  #' baseline (e.g. sustained by immigration) do not flag a step.
   #'
   #' @param rpath_params Rpath.params the model was balanced from.
   #' @param group Group name.
   #' @param parameter "Biomass" (or "B"), "PB" or "QB".
   #' @param range_pct Half-width of the grid, in percent.
   #' @param steps Number of grid points.
-  #' @return list(param_values, total_biomass, balanced, baseline_value, group, parameter)
+  #' @return list(param_values, total_biomass, balanced, infeasible, baseline_value, group, parameter)
   #' @export
   check_rpath_installed()
   codes <- c(B = "Biomass", Biomass = "Biomass", PB = "PB", QB = "QB")
@@ -121,10 +140,19 @@ run_sensitivity_analysis <- function(rpath_params, group, parameter = c("Biomass
     stop(param, " for ", group, " is estimated by Ecopath; choose an entered parameter")
   }
 
+  living_ee <- function(m) {
+    ee <- m$EE[m$type < 2]
+    names(ee) <- m$Group[m$type < 2]
+    ee
+  }
+  base_model <- suppressMessages(Rpath::rpath(rpath_params))
+  base_over <- names(which(living_ee(base_model) > 1 + 1e-9))
+
   grid <- seq(-range_pct, range_pct, length.out = steps) / 100
   values <- baseline * (1 + grid)
   total <- rep(NA_real_, steps)
   balanced <- rep(FALSE, steps)
+  infeasible <- rep(FALSE, steps)
   for (k in seq_len(steps)) {
     p <- data.table::copy(rpath_params)
     data.table::set(p$model, i = row, j = param, value = values[k])
@@ -138,10 +166,12 @@ run_sensitivity_analysis <- function(rpath_params, group, parameter = c("Biomass
     )
     if (is.null(m)) next
     total[k] <- sum(m$Biomass[m$type < 2], na.rm = TRUE)
-    balanced[k] <- TRUE  # rpath() solved; EE > 1 is reported by the diagnostics, not here
+    balanced[k] <- TRUE  # rpath() solved
+    over <- names(which(living_ee(m) > 1 + 1e-9))
+    infeasible[k] <- length(setdiff(over, base_over)) > 0
   }
 
-  list(param_values = values, total_biomass = total, balanced = balanced,
+  list(param_values = values, total_biomass = total, balanced = balanced, infeasible = infeasible,
        baseline_value = baseline, group = group, parameter = param)
 }
 
@@ -158,18 +188,21 @@ evaluate_fishing_scenario <- function(rpath_model, rpath_params, fleet_name,
   #' @param fleet_name Fleet (Type 3 group) whose effort is changed.
   #' @param effort_multiplier Effort relative to the baseline (1 = unchanged).
   #' @param years Simulation length in years.
-  #' @return list(baseline, scenario, fleet, effort_multiplier, years)
+  #' @return list(baseline, scenario, scenario_setup, fleet, effort_multiplier, years);
+  #'   scenario_setup is the Rsim.scenario with the changed effort.
   #' @export
   check_rpath_installed()
-  base <- setup_ecosim_scenario(rpath_model, rpath_params, years = years)
-  if (!fleet_name %in% base$params$spname || identical(fleet_name, "DummyFleet")) {
-    stop("Unknown fishing fleet '", fleet_name, "'")
+  # Real fleets only: not living groups, "Outside" (a ForcedEffort column) or DummyFleet
+  if (length(fleet_name) != 1 || !fleet_name %in% rpath_fishing_fleets(rpath_params)) {
+    stop("Unknown fishing fleet '", paste(fleet_name, collapse = ", "), "'")
   }
+  base <- setup_ecosim_scenario(rpath_model, rpath_params, years = years)
   scen <- Rpath::adjust.fishing(base, "ForcedEffort", group = fleet_name,
-                                sim.year = seq_len(years), value = effort_multiplier)
+                                sim.year = seq_len(nrow(base$fishing$ForcedFRate)), value = effort_multiplier)
   list(
     baseline = run_ecosim_simulation(base),
     scenario = run_ecosim_simulation(scen),
+    scenario_setup = scen,
     fleet = fleet_name,
     effort_multiplier = effort_multiplier,
     years = years
@@ -303,6 +336,13 @@ setup_ecosim_scenario_with_data <- function(rpath_model, rpath_params, ecosim_da
     name_of_ecopath_id(groups$EcopathGroupID[match(id, groups$GroupID)])
   }
 
+  # adjust.scenario() treats the group name "all" as a wildcard, so a group
+  # literally named "all" cannot be targeted and is reported instead.
+  usable_group <- function(nm) !is.na(nm) & nm %in% spname & nm != "all"
+  is_value <- function(v) is.finite(v) & v > -9000  # NA and EwE's -9999 sentinel are "not set"
+  link_prey <- spname[scenario$params$PreyFrom + 1]
+  link_pred <- spname[scenario$params$PreyTo + 1]
+
   forcing <- for_scenario(ecosim_data$scenario_forcing)
   if (!is.null(forcing) && nrow(forcing) > 0) {
     pred <- name_of_scenario_id(forcing$PredID)
@@ -310,9 +350,14 @@ setup_ecosim_scenario_with_data <- function(rpath_model, rpath_params, ecosim_da
     n_ok <- 0
     for (i in seq_len(nrow(forcing))) {
       v <- suppressWarnings(as.numeric(forcing$vulnerability[i]))
-      if (is.na(pred[i]) || is.na(prey[i]) || !pred[i] %in% spname || !prey[i] %in% spname || is.na(v)) {
-        not_applied <- c(not_applied, sprintf("vulnerability %s -> %s: link not found in the model",
-                                              forcing$PreyID[i], forcing$PredID[i]))
+      if (!is_value(v)) next
+      label <- sprintf("vulnerability %s -> %s", forcing$PreyID[i], forcing$PredID[i])
+      if (!usable_group(pred[i]) || !usable_group(prey[i])) {
+        not_applied <- c(not_applied, paste0(label, ": group not found in the model"))
+        next
+      }
+      if (!any(link_prey == prey[i] & link_pred == pred[i])) {
+        not_applied <- c(not_applied, sprintf("%s: %s does not eat %s in the model", label, pred[i], prey[i]))
         next
       }
       scenario <- Rpath::adjust.scenario(scenario, "VV", group = prey[i], groupto = pred[i], value = v)
@@ -324,11 +369,16 @@ setup_ecosim_scenario_with_data <- function(rpath_model, rpath_params, ecosim_da
   if (!is.null(groups) && "FtimeAdjust" %in% names(groups)) {
     fta <- suppressWarnings(as.numeric(groups$FtimeAdjust))
     nm <- name_of_ecopath_id(groups$EcopathGroupID)
-    use <- !is.na(fta) & fta > -9000 & !is.na(nm) & nm %in% spname
+    set_value <- is_value(fta)
+    use <- set_value & usable_group(nm)
     for (i in which(use)) {
       scenario <- Rpath::adjust.scenario(scenario, "FtimeAdj", group = nm[i], value = fta[i])
     }
     if (any(use)) applied <- c(applied, sprintf("FtimeAdj (%d groups)", sum(use)))
+    for (i in which(set_value & !use)) {
+      not_applied <- c(not_applied, sprintf("FtimeAdjust for EcopathGroupID %s: group not found in the model",
+                                            groups$EcopathGroupID[i]))
+    }
   }
 
   info <- for_scenario(ecosim_data$scenarios)
