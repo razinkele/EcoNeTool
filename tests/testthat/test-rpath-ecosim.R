@@ -241,3 +241,15 @@ test_that("server: Ecosim warns when the balanced model has living groups with E
     expect_match(as.character(output$ecosim_status$html), "1 living group(s) have EE &gt; 1", fixed = TRUE)
   })
 })
+
+test_that("server: Ecosim reports migration forcing applied and groups it had to skip", {
+  load_rpath_server()
+  with_balanced_rpath_session({
+    bp <- rpath_values$balanced_params
+    bp$econetool_extras <- data.frame(Group = c("Zoo", "Ghost"), NetMigration = c(-0.5, 0.1))
+    rpath_values$balanced_params <- bp
+    session$setInputs(sim_years = 2, sim_method = "AB", btn_run_ecosim = 1)
+    expect_true("migration forcing (1 groups)" %in% rpath_values$ecosim_meta$applied)
+    expect_true("migration of Ghost: no balanced biomass" %in% rpath_values$ecosim_meta$not_applied)
+  })
+})

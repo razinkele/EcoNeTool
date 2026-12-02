@@ -517,7 +517,7 @@ convert_ecopath_to_rpath <- function(ecopath_data, model_name = "EcoNeTool Model
   # Rsim migration is proportional to B, EwE immigration is a constant flux,
   # so the two diverge once biomass moves.
   extra_cols <- intersect(c("Catch", "Immigration", "Emigration"), names(living_groups))
-  if (length(extra_cols) > 0) {
+  if (length(extra_cols) > 0 || "EmigRate" %in% names(living_groups)) {
     extras <- data.frame(Group = living_groups$GroupName, stringsAsFactors = FALSE)
     for (col in extra_cols) extras[[col]] <- .ewe_zero_missing(living_groups[[col]])
     emig <- if ("Emigration" %in% extra_cols) extras$Emigration else rep(0, nrow(extras))

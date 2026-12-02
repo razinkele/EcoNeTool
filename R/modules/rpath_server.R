@@ -1262,8 +1262,7 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
       }
       ms <- attr(params, "migration_summary")
       migration <- if (!is.null(ms) && ms$n_migration > 0) {
-        sprintf(paste("Net migration of %d group(s) is included in BioAcc (so EE matches EwE)",
-                      "and applied as migration forcing in Ecosim."), ms$n_migration)
+        sprintf("Net migration of %d group(s) is included in BioAcc, so EE matches EwE.", ms$n_migration)
       }
       imports <- if (!is.null(ms) && ms$n_import > 0) {
         sprintf("Diet import shares imported for %d consumer(s).", ms$n_import)
@@ -1531,6 +1530,11 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         } else {
           scenario <- setup_ecosim_scenario(rpath_values$ecopath_model, rpath_values$balanced_params,
                                             years = years)
+        }
+        migrated <- attr(scenario, "econetool_migration")
+        if (length(migrated) > 0) applied <- c(applied, sprintf("migration forcing (%d groups)", length(migrated)))
+        for (g in attr(scenario, "econetool_migration_skipped")) {
+          not_applied <- c(not_applied, sprintf("migration of %s: no balanced biomass", g))
         }
 
         showNotification(sprintf("Running %d-year simulation (%s)...", years, method), type = "message")

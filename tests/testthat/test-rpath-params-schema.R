@@ -188,6 +188,10 @@ test_that("net migration is folded into BioAcc so EE matches EwE", {
   x$group_data$EmigRate <- c(0, 0, 0.1, 0)
   ex2 <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(x)))$econetool_extras
   expect_equal(ex2$NetMigration[ex2$Group == "Zoo"], 0.1 * 2 - 1)
+
+  x$group_data$Immigration <- NULL               # EmigRate is the only migration column
+  ex3 <- suppressWarnings(suppressMessages(convert_ecopath_to_rpath(x)))$econetool_extras
+  expect_equal(ex3$NetMigration[ex3$Group == "Zoo"], 0.1 * 2)
 })
 
 test_that("Ecosim gets the migration back as ForcedMigrate and starts at equilibrium", {
@@ -200,6 +204,13 @@ test_that("Ecosim gets the migration back as ForcedMigrate and starts at equilib
   expect_true(all(s$forcing$ForcedMigrate[, "Zoo"] == -1 / 2))  # NetMigration / B, every month
   expect_true(all(s$forcing$ForcedMigrate[, "Fish"] == 0))
   expect_identical(attr(s, "econetool_migration"), "Zoo")
+  expect_length(attr(s, "econetool_migration_skipped"), 0)
+
+  ghost <- data.table::copy(params)               # a group with no balanced biomass is reported
+  ghost$econetool_extras <- rbind(ghost$econetool_extras,
+                                  transform(ghost$econetool_extras[1, ], Group = "Ghost", NetMigration = 0.1))
+  sg <- setup_ecosim_scenario(m, ghost, years = 1)
+  expect_identical(attr(sg, "econetool_migration_skipped"), "Ghost")
   rate <- t0_rate(params)
   expect_lt(max(abs(rate[c("Phyto", "Zoo", "Fish")])), 1e-6)  # derivative = real BioAcc = 0
 })

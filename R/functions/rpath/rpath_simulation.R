@@ -99,9 +99,11 @@ apply_net_migration <- function(scen, rpath_model, rpath_params) {
   if (is.null(net) || !any(net != 0, na.rm = TRUE)) return(scen)
   groups <- rpath_params$econetool_extras$Group
   b <- rpath_model$Biomass[match(groups, rpath_model$Group)]
-  use <- !is.na(net) & net != 0 & !is.na(b) & b > 0 & groups %in% colnames(scen$forcing$ForcedMigrate)
+  moving <- !is.na(net) & net != 0
+  use <- moving & !is.na(b) & b > 0 & groups %in% colnames(scen$forcing$ForcedMigrate)
   for (i in which(use)) scen$forcing$ForcedMigrate[, groups[i]] <- net[i] / b[i]
   attr(scen, "econetool_migration") <- groups[use]
+  attr(scen, "econetool_migration_skipped") <- groups[moving & !use]  # no balanced biomass
   scen
 }
 
