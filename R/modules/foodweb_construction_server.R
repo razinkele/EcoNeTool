@@ -558,8 +558,10 @@ foodweb_construction_server <- function(input, output, session, shared_data) {
   # PROBABILITY MATRIX REFERENCE OUTPUTS
   # ============================================================================
 
+  # The size table construction uses: MS_MS_EXTENDED unless the size-rule box
+  # is unticked (EcoNeTool #49).
   output$foodweb_prob_matrix_MS_MS <- renderTable({
-    as.data.frame.matrix(MS_MS)
+    as.data.frame.matrix(size_matrix(isTRUE(input$foodweb_extended_sizes)))
   }, rownames = TRUE, digits = 2)
 
   output$foodweb_prob_matrix_FS_MS <- renderTable({

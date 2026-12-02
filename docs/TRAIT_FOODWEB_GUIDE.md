@@ -13,13 +13,13 @@ Determines predator-prey size relationships.
 
 | Code | Description | Role |
 |------|-------------|------|
-| MS1 | Extra Small (XS) | Prey only |
-| MS2 | Small (S) | Prey only |
+| MS1 | Extra Small (XS) | Predator & Prey (prey only with the original size rule) |
+| MS2 | Small (S) | Predator & Prey (prey only with the original size rule) |
 | MS3 | Small-Medium (SM) | Predator & Prey |
 | MS4 | Medium (M) | Predator & Prey |
 | MS5 | Medium-Large (ML) | Predator & Prey |
 | MS6 | Large (L) | Predator & Prey |
-| MS7 | Extra Large (XL) | Predator only (rarely prey) |
+| MS7 | Extra Large (XL) | Predator only, never prey (neither role with the original size rule) |
 
 **Key Rules:**
 - Every size class can be a predator (MS1-MS7) with the default extended size rule (EcoNeTool #49); untick "Tiny (MS1-MS2) and very large (MS7) species can be consumers" for the original rule, where only MS3-MS6 eat
