@@ -1543,7 +1543,8 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         bal <- rpath_values$ecopath_model
         ee_over_1 <- unname(bal$Group[bal$type < 2 & !is.na(bal$EE) & bal$EE > 1 + 1e-9])
         rpath_values$ecosim_meta <- list(years = years, method = method, scenario_name = scenario_name,
-                                         applied = applied, not_applied = not_applied, ee_over_1 = ee_over_1)
+                                         applied = applied, not_applied = not_applied, ee_over_1 = ee_over_1,
+                                         rk4 = attr(scenario, "econetool_rk4_steps"))
         rpath_values$plot_trigger <- stats::runif(1)
 
         applied_txt <- if (length(applied) > 0) paste0(" Applied: ", paste(applied, collapse = "; "), ".") else ""
@@ -1565,7 +1566,23 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
       if (is.null(rpath_values$ecosim) || is.null(meta)) return(NULL)
       tags$div(
         tags$p(style = "color: green;", icon("check-circle"), tags$strong(" Simulation complete!")),
-        tags$p(sprintf("%d years, %s integration. Scenario: %s", meta$years, meta$method, meta$scenario_name)),
+        tags$p(sprintf("%d years, %s integration%s. Scenario: %s", meta$years, meta$method,
+                       if (meta$method == "RK4" && !is.null(meta$rk4)) {
+                         sprintf(" (%d steps per month, chosen for numerical stability)", meta$rk4$steps)
+                       } else {
+                         ""
+                       },
+                       meta$scenario_name)),
+        if (meta$method == "RK4" && isTRUE(meta$rk4$capped)) {
+          tags$p(style = "color: #b45309;", icon("exclamation-triangle"),
+                 sprintf(paste("This model needs more than %d RK4 steps per month to be stable; the trajectories",
+                               "may be inaccurate."), meta$rk4$steps))
+        },
+        if (meta$method == "AB" && isTRUE(meta$rk4$steps > 4)) {
+          tags$p(style = "color: #b45309;", icon("exclamation-triangle"),
+                 sprintf(paste("This model is stiff (RK4 needs %d steps per month). AB integration takes one step",
+                               "per month and can drift; prefer RK4."), meta$rk4$steps))
+        },
         if (length(meta$applied) > 0) tags$p(tags$strong("Applied: "), paste(meta$applied, collapse = "; ")),
         if (length(meta$not_applied) > 0) {
           tags$p(style = "color: #b45309;", tags$strong("Not applied: "), paste(meta$not_applied, collapse = "; "))

@@ -74,13 +74,15 @@ setup_ecosim_scenario <- function(rpath_model, rpath_params, years = 50) {
   #'   one-year scenario is built with two; attr "econetool_years" holds the
   #'   requested length and run_ecosim_simulation() runs only those years.
   #'   Net migration folded into BioAcc by the converter is applied as
-  #'   ForcedMigrate (see apply_net_migration()).
+  #'   ForcedMigrate (see apply_net_migration()), and the RK4 step is set for
+  #'   stability (see apply_rk4_steps()).
   #' @export
   check_rpath_installed()
   years <- as.integer(years)
   if (length(years) != 1 || is.na(years) || years < 1) stop("years must be a positive whole number")
   scen <- Rpath::rsim.scenario(rpath_model, rpath_params, years = seq_len(max(years, 2L)))
   scen <- apply_net_migration(scen, rpath_model, rpath_params)
+  scen <- apply_rk4_steps(scen)
   attr(scen, "econetool_years") <- years
   scen
 }
@@ -93,7 +95,9 @@ apply_net_migration <- function(scen, rpath_model, rpath_params) {
   #' flux is added back here as ForcedMigrate = NetMigration / B (per year,
   #' every month), with B from the balanced model (it may be estimated). Rsim
   #' migration is proportional to biomass, unlike EwE's constant-flux
-  #' immigration, so the two agree at t0 and diverge as biomass moves.
+  #' immigration, so the two agree at t0 and differ slightly as biomass moves
+  #' (Coastal example, 100 years: within 0.1% of EwE once the RK4 step is
+  #' stable, see apply_rk4_steps()).
   #' @keywords internal
   net <- rpath_params$econetool_extras$NetMigration
   if (is.null(net) || !any(net != 0, na.rm = TRUE)) return(scen)
@@ -105,6 +109,89 @@ apply_net_migration <- function(scen, rpath_model, rpath_params) {
   attr(scen, "econetool_migration") <- groups[use]
   attr(scen, "econetool_migration_skipped") <- groups[moving & !use]  # no balanced biomass
   scen
+}
+
+ecosim_stable_steps <- function(scen, safety = 1.5, min_steps = 4L, max_steps = 256L) {
+  #' RK4 sub-steps per month that keep an Rsim run numerically stable
+  #'
+  #' Rpath's RK4 takes params$RK4_STEPS fixed steps per month (default 4,
+  #' h = 1/48 yr). RK4 is unstable once |lambda| * h > ~2.78, where lambda is
+  #' an eigenvalue of the system's Jacobian, and a stiff model then explodes to
+  #' Rpath's biomass clamp while crash_year stays -1. Imported EwE models are
+  #' often stiff (Coastal example: spectral radius 339/yr, needs > 10 steps;
+  #' LT2022: 2766/yr, needs > 83), and those runs were the "Ecosim drift": with
+  #' enough steps Rpath reproduces EwE's own Ecosim (Coastal: within 0.08% over
+  #' 100 years; LT2022: median group within 1%).
+  #'
+  #' The spectral radius is estimated from a finite-difference Jacobian of
+  #' Rpath's derivative at the start state (one derivative call per group), and
+  #' the step count is the next power of two at or above
+  #' safety * radius / (12 * 2.78), within [min_steps, max_steps].
+  #'
+  #' @param scen Rsim.scenario.
+  #' @param safety Margin over the stability limit.
+  #' @param min_steps,max_steps Bounds on the result.
+  #' @return list(steps, radius, capped); steps = min_steps if the Jacobian
+  #'   cannot be computed (radius NA).
+  #' @keywords internal
+  pr <- scen$params
+  st <- scen$start_state
+  idx <- seq_len(pr$NUM_LIVING + pr$NUM_DEAD) + 1L  # R index 1 is "Outside"
+  deriv <- function(state) {
+    Rpath:::deriv_vector(pr, state, scen$forcing, scen$fishing, scen$stanzas, 1L, 0L, 0)$DerivT[idx]
+  }
+  radius <- tryCatch({
+    f0 <- deriv(st)
+    jac <- matrix(0, length(idx), length(idx))
+    for (j in seq_along(idx)) {
+      s <- st
+      h <- max(abs(s$Biomass[idx[j]]), 1e-12) * 1e-6
+      s$Biomass[idx[j]] <- s$Biomass[idx[j]] + h
+      jac[, j] <- (deriv(s) - f0) / h
+    }
+    if (!all(is.finite(jac))) stop("non-finite Jacobian")
+    max(Mod(eigen(jac, only.values = TRUE)$values))
+  }, error = function(e) {
+    warning(sprintf("[ecosim] RK4 step estimate failed, using %d steps per month: %s", min_steps,
+                    conditionMessage(e)), call. = FALSE)
+    NA_real_
+  })
+  if (is.na(radius)) return(list(steps = as.integer(min_steps), radius = NA_real_, capped = FALSE))
+  need <- safety * radius / (12 * 2.78)
+  steps <- 2L^as.integer(ceiling(log2(max(need, 1))))
+  list(steps = as.integer(min(max(steps, min_steps), max_steps)), radius = radius, capped = steps > max_steps)
+}
+
+apply_rk4_steps <- function(scen) {
+  #' Set params$RK4_STEPS from ecosim_stable_steps()
+  #'
+  #' Call after every change that alters the dynamics (migration forcing,
+  #' vulnerabilities, FtimeAdj). Stores the estimate in attr
+  #' "econetool_rk4_steps". AB integration ignores RK4_STEPS.
+  #' @keywords internal
+  est <- ecosim_stable_steps(scen)
+  scen$params$RK4_STEPS <- est$steps
+  attr(scen, "econetool_rk4_steps") <- est
+  scen
+}
+
+ecosim_diverged <- function(out, scen) {
+  #' First year in which a group reached Rpath's upper biomass clamp
+  #'
+  #' Rpath clamps biomass at B_BaseRef * 1e15 instead of stopping, and
+  #' crash_year stays -1, so a numerically exploded run looks complete. A
+  #' group 1e12 times its base biomass can only be such an explosion.
+  #' @return list(year, groups), or NULL when no group diverged.
+  #' @keywords internal
+  b <- out$out_Biomass
+  if (is.null(b) || nrow(b) == 0) return(NULL)
+  ref <- scen$params$B_BaseRef[colnames(b)]
+  over <- sweep(b, 2, ref * 1e12, ">=")
+  over[, is.na(ref) | ref <= 0] <- FALSE  # Outside and gear columns have no base biomass
+  over[is.na(over)] <- FALSE
+  hit <- which(rowSums(over) > 0)
+  if (length(hit) == 0) return(NULL)
+  list(year = ceiling(hit[1] / 12), groups = colnames(b)[colSums(over) > 0])
 }
 
 run_ecosim_simulation <- function(rsim_scenario, method = c("RK4", "AB"), years = NULL) {
@@ -126,6 +213,13 @@ run_ecosim_simulation <- function(rsim_scenario, method = c("RK4", "AB"), years 
   if (isTRUE(out$crash_year > 0)) {
     stop(sprintf("Ecosim stopped early: the integration failed in year %s, so the results are incomplete",
                  out$crash_year))
+  }
+  div <- ecosim_diverged(out, rsim_scenario)
+  if (!is.null(div)) {
+    hint <- if (method == "AB") " Use RK4 integration, which takes enough steps for this model." else ""
+    stop(sprintf(paste("Ecosim diverged: %s exploded to Rpath's biomass limit in year %s, so the integration is",
+                       "numerically unstable and the results are meaningless.%s"),
+                 paste(head(div$groups, 3), collapse = ", "), div$year, hint))
   }
   out
 }
@@ -418,5 +512,7 @@ setup_ecosim_scenario_with_data <- function(rpath_model, rpath_params, ecosim_da
     if (present(unmapped[[field]])) not_applied <- c(not_applied, paste0(field, ": no Rpath equivalent"))
   }
 
+  # Vulnerabilities and FtimeAdj change the dynamics: re-estimate the RK4 step.
+  scenario <- apply_rk4_steps(scenario)
   list(scenario = scenario, applied = applied, not_applied = not_applied)
 }
