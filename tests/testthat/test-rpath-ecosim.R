@@ -30,6 +30,18 @@ test_that("setup_ecosim_scenario + run_ecosim_simulation run with the real signa
   r <- run_ecosim_simulation(s, "AB")
   expect_equal(nrow(r$annual_Biomass), 5)
   expect_error(run_ecosim_simulation(s, "Euler"))
+
+  # One year (the form allows it): Rpath needs two year labels, only year 1 runs
+  r1 <- run_ecosim_simulation(setup_ecosim_scenario(reco_model(), reco_params(), years = 1), "AB")
+  expect_equal(nrow(r1$annual_Biomass), 1)
+  expect_error(setup_ecosim_scenario(reco_model(), reco_params(), years = 0), "positive")
+})
+
+test_that("a run that stops early (crash_year > 0) is an error, not a result", {
+  s <- setup_ecosim_scenario(reco_model(), reco_params(), years = 5)
+  local_mocked_bindings(rsim.run = function(...) list(crash_year = 2, annual_Biomass = matrix(1)),
+                        .package = "Rpath")
+  expect_error(run_ecosim_simulation(s, "AB"), "failed in year 2")
 })
 
 test_that("ecosim_long reshapes annual output without the Outside column", {
@@ -58,10 +70,12 @@ test_that("an imported scenario applies vulnerabilities and FtimeAdjust and list
                        stringsAsFactors = FALSE)
   ecosim_data <- list(
     scenarios = data.frame(ScenarioID = 1, ScenarioName = "S1", StepSize = 100, SystemRecovery = 1),
-    scenario_groups = data.frame(ScenarioID = 1, EcopathGroupID = 1:3, GroupID = c(46, 47, 48),
-                                 FtimeAdjust = c(0.3, -9999, NA)),
-    scenario_forcing = data.frame(ScenarioID = c(1, 1), PredID = c(46, 46), PreyID = c(47, 99),
-                                  vulnerability = c(5, 3)),
+    scenario_groups = data.frame(ScenarioID = 1, EcopathGroupID = 1:4, GroupID = c(46, 47, 48, 49),
+                                 FtimeAdjust = c(0.3, -9999, NA, 0.4)),
+    # 5 on Foragefish1 -> Seals, then a -9999 sentinel on the same link (ignored),
+    # an unknown prey, and a pair that is not a diet link (Zooplankton eats no Seals)
+    scenario_forcing = data.frame(ScenarioID = 1, PredID = c(46, 46, 46, 48), PreyID = c(47, 47, 99, 46),
+                                  vulnerability = c(5, -9999, 3, 2)),
     scenario_fleets = data.frame(ScenarioID = 1, EcopathFleetID = 1, MaxEffort = 4, QuotaType = 0)
   )
   out <- setup_ecosim_scenario_with_data(m, prm, ecosim_data, scenario_id = 1, years = 3,
@@ -72,10 +86,15 @@ test_that("an imported scenario applies vulnerabilities and FtimeAdjust and list
   sp <- out$scenario$params
   link <- which(sp$spname[sp$PreyFrom + 1] == "Foragefish1" & sp$spname[sp$PreyTo + 1] == "Seals")
   expect_length(link, 1)
-  expect_false(isTRUE(all.equal(sp$VV[link], base$params$VV[link])))
+  expect_equal(unname(sp$VV[link]), 5)
   expect_equal(unname(sp$FtimeAdj[sp$spname == "Seals"]), 0.3)
+  expect_equal(sp$VV[-link], base$params$VV[-link])  # no other link touched
 
-  expect_true(any(grepl("vulnerability", out$applied)))
+  expect_true("vulnerability (1 links)" %in% out$applied)
+  expect_true(any(grepl("Zooplankton does not eat Seals", out$not_applied, fixed = TRUE)))
+  expect_false(any(grepl("-9999", out$not_applied, fixed = TRUE)))
+  expect_true(any(grepl("FtimeAdjust for EcopathGroupID 4", out$not_applied, fixed = TRUE)))
+  expect_true("FtimeAdj (1 groups)" %in% out$applied)
   expect_true(any(grepl("FtimeAdj", out$applied)))
   expect_true("MaxEffort: no Rpath equivalent" %in% out$not_applied)
   expect_true(any(grepl("99", out$not_applied)))  # unmappable link is reported, not dropped
@@ -100,14 +119,27 @@ test_that("sensitivity re-balances one parameter over a grid centred on the base
   expect_error(run_sensitivity_analysis(prm, na_group, "Biomass", 20, 5), "estimated by Ecopath")
 })
 
+test_that("sensitivity flags steps that solve with EE > 1 as infeasible", {
+  prm <- rpath_mini_params()
+  data.table::set(prm$model, i = which(prm$model$Group == "Zoo"), j = "PB", value = 1.1)
+  # Fish eats 2 units of Zoo; Zoo produces 2 * 1.1 = 2.2 at the baseline, 1.76 at -20%
+  s <- run_sensitivity_analysis(prm, "Zoo", "PB", 20, 5)
+  expect_true(all(s$balanced))
+  expect_identical(s$infeasible, c(TRUE, TRUE, FALSE, FALSE, FALSE))
+})
+
 test_that("a fishing scenario changes only the chosen fleet's effort", {
   fs <- evaluate_fishing_scenario(reco_model(), reco_params(), "Trawlers", 0, 3)
-  effort <- fs$scenario$fishing$ForcedEffort
+  effort <- fs$scenario_setup$fishing$ForcedEffort
+  expect_equal(nrow(effort), 3 * 12)  # monthly
   expect_true(all(effort[, "Trawlers"] == 0))
   expect_true(all(effort[, "Midwater"] == 1))
+  expect_true(all(effort[, "Dredgers"] == 1))
   expect_false(isTRUE(all.equal(fs$baseline$annual_Catch, fs$scenario$annual_Catch)))
   expect_identical(fs$fleet, "Trawlers")
-  expect_error(evaluate_fishing_scenario(reco_model(), reco_params(), "NoSuchFleet", 0, 3), "fleet")
+  for (bad in c("NoSuchFleet", "Outside", "Seals")) {
+    expect_error(evaluate_fishing_scenario(reco_model(), reco_params(), bad, 0, 3), "fleet", info = bad)
+  }
 })
 
 test_that("the simulation functions no longer swallow errors into NULL", {
@@ -160,6 +192,12 @@ test_that("server: sensitivity uses the balanced params; estimated parameters er
     rpath_values$sensitivity <- NULL
     suppressWarnings(session$setInputs(sens_group = "Phyto", sens_parameter = "QB", btn_run_sensitivity = 2))
     expect_null(rpath_values$sensitivity)  # error toast, no false success
+
+    # Every step failed: the plot says so instead of erroring on empty data
+    rpath_values$sensitivity <- list(param_values = 1:3, total_biomass = rep(NA_real_, 3),
+                                     balanced = rep(FALSE, 3), infeasible = rep(FALSE, 3),
+                                     baseline_value = 2, group = "Fish", parameter = "QB")
+    expect_no_error(output$sensitivity_plot)
   })
 })
 
@@ -170,7 +208,9 @@ test_that("server: a fishing scenario changes only the chosen fleet and plots re
                       btn_run_scenario = 1)
     fs <- rpath_values$fishing_scenario
     expect_identical(fs$fleet, "Fleet")
-    expect_true(all(fs$scenario$fishing$ForcedEffort[, "Fleet"] == 0))
+    effort <- fs$scenario_setup$fishing$ForcedEffort
+    expect_equal(nrow(effort), 3 * 12)
+    expect_true(all(effort[, "Fleet"] == 0))
     expect_no_error(output$scenario_plot)
     expect_match(as.character(output$scenario_status$html), "Fleet Fleet at 0", fixed = TRUE)
   })

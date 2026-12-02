@@ -1817,22 +1817,35 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         plot.new()
         text(0.5, 0.5, "Run sensitivity analysis to see results", cex = 1.5)
       } else {
-        # Plot only the steps whose re-balance succeeded
+        # Plot the steps whose re-balance solved; open red points solved with a
+        # living group's EE pushed above 1 (not mass-balanced)
         sens <- rpath_values$sensitivity
         ok <- sens$balanced
+        bad <- ok & (sens$infeasible %||% rep(FALSE, length(ok)))
         n_failed <- sum(!ok)
+        notes <- c(
+          if (n_failed > 0) sprintf("%d of %d steps failed to solve", n_failed, length(ok)),
+          if (any(bad)) sprintf("%d of %d steps push a group's EE above 1", sum(bad), length(ok))
+        )
 
         par(mfrow = c(1, 1), mar = c(5, 4, 5, 2))
+        if (!any(ok)) {
+          plot.new()
+          title(main = paste("Sensitivity:", sens$group, sens$parameter), cex.main = 1.3)
+          text(0.5, 0.5, sprintf("No step solved (%d of %d failed).\nTry a smaller range.",
+                                 n_failed, length(ok)), cex = 1.3)
+          return(invisible())
+        }
         plot(
           sens$param_values[ok],
           sens$total_biomass[ok],
           type = "b",
-          pch = 19,
-          col = "#3498db",
+          pch = ifelse(bad[ok], 1, 19),
+          col = ifelse(bad[ok], "#c0392b", "#3498db"),
           lwd = 2,
           xlim = range(sens$param_values),
           main = paste("Sensitivity:", sens$group, sens$parameter),
-          sub = if (n_failed > 0) sprintf("%d of %d steps failed to balance", n_failed, length(ok)) else NULL,
+          sub = if (length(notes) > 0) paste(notes, collapse = "; ") else NULL,
           xlab = paste(sens$parameter, "value"),
           ylab = "Total living biomass (t/km\u00b2)",
           cex.main = 1.3,
@@ -1840,7 +1853,9 @@ remotes::install_github('noaa-edab/Rpath', build_vignettes = TRUE)</pre>
         )
         grid()
         abline(v = sens$baseline_value, col = "red", lty = 2, lwd = 2)
-        legend("topright", legend = "Baseline", col = "red", lty = 2, lwd = 2)
+        legend("topright", legend = c("Baseline", if (any(bad)) "EE > 1 (not balanced)"),
+               col = c("red", if (any(bad)) "#c0392b"), lty = c(2, if (any(bad)) NA),
+               pch = c(NA, if (any(bad)) 1), lwd = 2)
       }
     })
 

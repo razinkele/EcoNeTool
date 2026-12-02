@@ -261,7 +261,7 @@ run_complete_rpath_workflow <- function(ecopath_db_file,
 # ---------------------------------
 # Compare multiple management scenarios
 #
-# compare_scenarios <- function(model, scenarios, years = 50) {
+# compare_scenarios <- function(model, rpath_params, scenarios, years = 50) {
 #   results <- list()
 #
 #   for (i in seq_along(scenarios)) {
@@ -273,7 +273,8 @@ run_complete_rpath_workflow <- function(ecopath_db_file,
 #     # Setup and run
 #     scenario <- setup_ecosim_scenario(model, rpath_params, years = years)
 #     scenario <- Rpath::adjust.fishing(scenario, "ForcedEffort", group = "Trawl",
-#                                       sim.year = seq_len(years), value = effort_mult)
+#                                       sim.year = seq_len(nrow(scenario$fishing$ForcedFRate)),
+#                                       value = effort_mult)
 #     sim <- run_ecosim_simulation(scenario)
 #
 #     results[[scenario_name]] <- sim
@@ -289,7 +290,7 @@ run_complete_rpath_workflow <- function(ecopath_db_file,
 #   "Reduction 50%" = 0.5,
 #   "Closure" = 0.0
 # )
-# comparison <- compare_scenarios(model, scenarios, years = 50)
+# comparison <- compare_scenarios(model, rpath_params, scenarios, years = 50)
 
 # =============================================================================
 # BALANCED-MODEL DIAGNOSTICS
