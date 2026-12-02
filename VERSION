@@ -4,15 +4,15 @@
 # Format: MAJOR.MINOR.PATCH
 # See CHANGELOG.md for detailed change history
 
-VERSION=1.8.1
-VERSION_NAME=Import Balance
+VERSION=1.8.2
+VERSION_NAME=Habitat Biomass
 RELEASE_DATE=2026-12-02
 STATUS=stable
 
 # Version components
 MAJOR=1
 MINOR=8
-PATCH=1
+PATCH=2
 
 # Git information (if available)
 # Set by deployment scripts

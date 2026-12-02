@@ -368,13 +368,13 @@ load_version_info <- function() {
 
   # Default version info (fallback)
   version_info <- list(
-    VERSION = "1.8.1",
-    VERSION_NAME = "Import Balance",
+    VERSION = "1.8.2",
+    VERSION_NAME = "Habitat Biomass",
     RELEASE_DATE = "2026-12-02",
     STATUS = "stable",
     MAJOR = 1,
     MINOR = 8,
-    PATCH = 1
+    PATCH = 2
   )
 
   # Try to read VERSION file
