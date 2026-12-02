@@ -725,6 +725,10 @@ harmonize_foraging_strategy <- function(feeding_info = NULL, trophic_level = NUL
 #' @return harmonized_code(); basis "text", "taxon" or "default" (MB4).
 #' @export
 harmonize_mobility_detail <- function(mobility_info = NULL, body_shape = NULL, taxonomic_info = NULL) {
+  # 0. Taxon rules that outrank any text (scyphozoan medusae drift, #21).
+  code <- apply_taxon_rules(taxonomic_info, "mobility", text = mobility_info, override_only = TRUE)
+  if (!is.na(code)) return(harmonized_code(code, "rule", "taxon"))
+
   # 1. Explicit text, through the shared vocabulary patterns.
   code <- classify_by_patterns(mobility_info, "mobility")
   if (!is.na(code)) return(harmonized_code(code, "observed", "text"))
